@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0b0f14" />
+    <title>HomePulse · Security view</title>
+    <link rel="icon" href="icons/icon-192.png" />
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="view3d.css" />
+  </head>
+  <body class="view3d">
+    <div id="stage">
+      <canvas id="scene" aria-label="3D map of devices, broker, hub and the links between them"></canvas>
+      <div id="labels" aria-hidden="true"></div>
+      <div id="hud" aria-live="polite">
+        <strong id="hud-temp">– °C</strong>
+        <span id="hud-fan"></span>
+        <span id="hud-home"></span>
+      </div>
+    </div>
+
+    <aside id="panel">
+      <header>
+        <a class="button ghost" href="./">← Dashboard</a>
+        <span id="live" class="live off">Connecting…</span>
+      </header>
+      <h1>3D view</h1>
+      <p class="muted">Who talks to whom, what protects each link, and how the home reacts when someone comes and goes.</p>
+
+      <section>
+        <h2>Occupancy demo</h2>
+        <div id="demo" class="demo"></div>
+      </section>
+
+      <section>
+        <h2>Links</h2>
+        <ul id="links" class="plain"></ul>
+      </section>
+
+      <section>
+        <h2>Attack drill</h2>
+        <p class="muted">Four real attempts against this hub. Nothing is simulated: every result is what actually happened.</p>
+        <button id="drill" class="button primary">Run attack drill</button>
+        <ol id="drill-results" class="plain"></ol>
+      </section>
+
+      <section>
+        <h2>Messages</h2>
+        <ul class="legend plain">
+          <li><i class="c-telemetry"></i>Device report</li>
+          <li><i class="c-command"></i>Command</li>
+          <li><i class="c-ack"></i>Device confirmed</li>
+          <li><i class="c-bad"></i>Refused or hostile</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>Security log</h2>
+        <ul id="sec-events" class="events"></ul>
+      </section>
+    </aside>
+
+    <script type="module" src="view3d.js"></script>
+  </body>
+</html>

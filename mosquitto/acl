@@ -1,0 +1,22 @@
+# Least privilege: anything not listed here is denied.
+# "read" = may subscribe and receive. "write" = may publish.
+
+# ---- the hub ----------------------------------------------------------------------------------------------------
+user hub
+topic read  homepulse/devices/+/telemetry
+topic read  homepulse/devices/+/ack
+topic read  homepulse/devices/+/status
+topic write homepulse/devices/+/commands
+topic write homepulse/hub/heartbeat
+# Demo only: lets the hub ask a simulator to fail. Remove together with --fault-injection on real hardware.
+topic write homepulse/devices/+/sim
+
+# ---- every device: %u is replaced by the username, which is the certificate's common name ---------------------
+# A device may report as itself and listen for its own commands. It may NOT publish commands (not even to itself),
+# may NOT read other devices' reports, and may NOT touch another device's topics at all.
+pattern write homepulse/devices/%u/telemetry
+pattern write homepulse/devices/%u/ack
+pattern write homepulse/devices/%u/status
+pattern read  homepulse/devices/%u/commands
+pattern read  homepulse/devices/%u/sim
+pattern read  homepulse/hub/heartbeat

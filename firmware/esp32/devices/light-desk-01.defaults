@@ -1,0 +1,3 @@
+# Desk light: ESP32-C3, on/off output.
+CONFIG_HOMEPULSE_DEVICE_ID="light-desk-01"
+CONFIG_HOMEPULSE_KIND_LIGHT=y

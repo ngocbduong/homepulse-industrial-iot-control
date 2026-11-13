@@ -1,0 +1,4 @@
+dependencies:
+  idf: ">=5.2"
+  # The same JSON library the simulator uses, so runtime.cpp compiles unchanged.
+  johboh/nlohmann-json: "^3.11.3"

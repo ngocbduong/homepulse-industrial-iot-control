@@ -1,0 +1,54 @@
+/* The 3D view is always dark: the scene is drawn on a dark background in both themes. */
+body.view3d {
+  --bg: #0b0f14; --surface: #121a23; --line: #263340; --text: #f2f5f7; --muted: #94a3b1;
+  --accent: #2dd4a0; --accent-text: #06231b; --ok: #2dd4a0; --ok-bg: #0f2f28;
+  --warn: #f5a524; --warn-bg: #33270d; --bad: #ff6b6b; --bad-bg: #3a1717; --idle-bg: #1b2530;
+  color-scheme: dark; height: 100dvh; overflow: hidden; display: grid; grid-template-columns: 1fr 380px; padding: 0;
+}
+#stage { position: relative; min-width: 0; min-height: 0; }
+#scene { width: 100%; height: 100%; display: block; touch-action: none; }
+#labels { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.label { position: absolute; left: 0; top: 0; text-align: center; white-space: nowrap; font-size: 13px; font-weight: 700;
+  text-shadow: 0 1px 4px #000, 0 0 2px #000; will-change: transform; }
+.label small { font-weight: 500; color: var(--muted); font-size: 12px; }
+.label.zone { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); text-align: left; }
+.label.intruder { color: var(--bad); }
+
+#panel { background: var(--surface); border-left: 1px solid var(--line); padding: 16px; overflow-y: auto; display: grid; gap: 18px; align-content: start; }
+#panel header { display: flex; justify-content: space-between; align-items: center; }
+#panel h1 { font-size: 1.3rem; }
+#panel section { display: grid; gap: 10px; }
+#panel h2 { font-size: .8rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+
+#links li, #drill-results li { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: grid; gap: 4px; margin-bottom: 8px; }
+#links li { cursor: pointer; }
+#links li:hover { border-color: var(--muted); }
+.link-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-weight: 700; }
+.badge { font-size: .75rem; font-weight: 700; padding: 2px 9px; border-radius: 99px; white-space: nowrap; background: var(--idle-bg); color: var(--muted); }
+.badge.protected, .badge.blocked { background: var(--ok-bg); color: var(--ok); }
+.badge.weak, .badge.refused_by_device { background: var(--warn-bg); color: var(--warn); }
+.badge.open, .badge.accepted { background: var(--bad-bg); color: var(--bad); }
+#panel small { color: var(--muted); }
+#drill-results li.running { border-color: var(--warn); }
+.fix { color: var(--warn); font-size: .85rem; }
+
+.legend { grid-template-columns: 1fr 1fr; }
+.legend li { display: flex; align-items: center; gap: 8px; font-size: .9rem; }
+.legend i { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
+.c-telemetry { background: #4aa8ff; } .c-command { background: #f5a524; } .c-ack { background: #2dd4a0; } .c-bad { background: #ff5c5c; }
+
+@media (max-width: 899px) {
+  body.view3d { grid-template-columns: 1fr; grid-template-rows: 46dvh 1fr; }
+  #panel { border-left: 0; border-top: 1px solid var(--line); }
+}
+
+#hud { position: absolute; left: 16px; top: 14px; display: grid; gap: 2px; padding: 10px 14px; border-radius: 12px;
+  background: rgba(18, 26, 35, .82); border: 1px solid var(--line); pointer-events: none; }
+#hud strong { font-size: 1.7rem; font-variant-numeric: tabular-nums; }
+#hud strong.hot { color: var(--bad); } #hud strong.cool { color: #4aa8ff; }
+#hud span { font-size: .92rem; color: var(--muted); }
+#hud #hud-home.arriving { color: var(--warn); } #hud #hud-home.home { color: var(--ok); }
+.label.person { color: #fff; }
+#panel .demo { background: none; border: 0; padding: 0; }
+#panel .demo-buttons strong { display: none; }
+#panel .demo-buttons .button { flex: 1 1 100%; justify-content: flex-start; }

@@ -1,0 +1,6 @@
+# <device id> <chip>   one line per device; build.sh reads this file
+fan-livingroom-01 esp32c6
+light-desk-01 esp32c3
+plug-demo-01 esp32c3
+sensor-livingroom-01 esp32c6
+sensor-livingroom-02 esp32c6

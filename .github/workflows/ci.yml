@@ -1,0 +1,70 @@
+name: quality
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  cpp:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install C++ quality tools
+        run: sudo apt-get update && sudo apt-get install -y build-essential cmake pkg-config libmosquitto-dev nlohmann-json3-dev libgtest-dev clang-format clang-tidy cppcheck
+      - name: Verify formatting
+        run: clang-format --dry-run --Werror device-simulator/src/*.cpp device-simulator/tests/*.cpp device-simulator/include/homepulse/*.hpp
+      - name: Static analysis
+        run: cppcheck --error-exitcode=1 --enable=warning,style,performance --std=c++17 --suppress=missingIncludeSystem device-simulator/src device-simulator/include
+      - name: Configure
+        run: cmake --preset debug
+        working-directory: device-simulator
+      - name: Build
+        run: cmake --build --preset debug
+        working-directory: device-simulator
+      - name: Clang-Tidy
+        run: |
+          clang-tidy -p build/debug src/fsm.cpp --warnings-as-errors='*'
+          clang-tidy -p build/debug src/boot_guard.cpp --warnings-as-errors='*'
+          clang-tidy -p build/debug src/sht4x.cpp --warnings-as-errors='*'
+          clang-tidy -p build/debug src/runtime.cpp --warnings-as-errors='*'
+          clang-tidy -p build/debug src/mqtt_device.cpp --warnings-as-errors='*'
+        working-directory: device-simulator
+      - name: Test
+        run: ctest --preset debug
+        working-directory: device-simulator
+
+  # The promise "the core runs on a microcontroller", checked on every push: four ARM Cortex-M families,
+  # exceptions and RTTI off, and no dependency on the C++ runtime.
+  core-on-microcontrollers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the bare-metal ARM toolchain
+        run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib
+      - name: Cross-compile homepulse_core
+        run: bash tools/cross-compile-core.sh
+
+  # Every device's firmware, built for its own chip (firmware/esp32/devices/targets.txt) from the same
+  # sources the unit tests run. Proves it builds; nothing here runs on a board.
+  firmware-esp32:
+    runs-on: ubuntu-latest
+    container: espressif/idf:release-v5.3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build all devices
+        shell: bash
+        run: . "$IDF_PATH/export.sh" && bash firmware/esp32/build.sh
+
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r requirements.txt -r requirements-dev.txt
+        working-directory: backend
+      - name: Run API tests
+        run: PYTHONPATH=. pytest -q
+        working-directory: backend

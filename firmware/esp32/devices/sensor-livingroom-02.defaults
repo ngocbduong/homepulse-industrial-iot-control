@@ -1,0 +1,3 @@
+# Backup sensor: ESP32-C6, SHT4x on I2C and a presence input.
+CONFIG_HOMEPULSE_DEVICE_ID="sensor-livingroom-02"
+CONFIG_HOMEPULSE_KIND_SENSOR=y

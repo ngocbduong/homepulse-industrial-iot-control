@@ -1,0 +1,76 @@
+menu "HomePulse device"
+
+    config HOMEPULSE_DEVICE_ID
+        string "Device id"
+        default "fan-livingroom-01"
+        help
+            Must equal the common name of certs/client.crt: the broker takes the certificate's
+            name as the user name and confines the device to homepulse/devices/<id>/...
+
+    choice HOMEPULSE_KIND
+        prompt "Kind of device"
+        default HOMEPULSE_KIND_FAN
+        config HOMEPULSE_KIND_FAN
+            bool "Fan (PWM output, three speeds)"
+        config HOMEPULSE_KIND_LIGHT
+            bool "Light (on/off output)"
+        config HOMEPULSE_KIND_SMART_PLUG
+            bool "Smart plug (relay output, switches off when the hub is silent)"
+        config HOMEPULSE_KIND_SENSOR
+            bool "Sensor (SHT4x on I2C, presence input)"
+    endchoice
+
+    config HOMEPULSE_WIFI_SSID
+        string "Wi-Fi network name"
+        default "homepulse"
+
+    config HOMEPULSE_WIFI_PASSWORD
+        string "Wi-Fi password"
+        default "change-me-please"
+        help
+            Ends up in sdkconfig and in the firmware image. sdkconfig is not committed. On a real
+            product this is provisioned per device and the flash is encrypted.
+
+    config HOMEPULSE_BROKER_URI
+        string "Broker address"
+        default "mqtts://homepulse-hub.local:8883"
+        help
+            The host name must be one the broker's certificate was issued for.
+
+    config HOMEPULSE_NTP_SERVER
+        string "Time server"
+        default "pool.ntp.org"
+        help
+            Needed for command expiry and telemetry timestamps. Point it at the hub to keep the
+            system free of the Internet.
+
+    config HOMEPULSE_HUB_TIMEOUT_S
+        int "Seconds of hub silence before a smart plug switches itself off"
+        range 5 86400
+        default 900
+
+    config HOMEPULSE_OUTPUT_GPIO
+        int "Output pin (relay, LED or fan PWM)"
+        depends on !HOMEPULSE_KIND_SENSOR
+        range 0 48
+        default 8
+
+    config HOMEPULSE_PRESENCE_GPIO
+        int "Presence input pin (PIR or radar, high = somebody is there)"
+        depends on HOMEPULSE_KIND_SENSOR
+        range 0 48
+        default 4
+
+    config HOMEPULSE_I2C_SDA_GPIO
+        int "I2C data pin of the SHT4x"
+        depends on HOMEPULSE_KIND_SENSOR
+        range 0 48
+        default 6
+
+    config HOMEPULSE_I2C_SCL_GPIO
+        int "I2C clock pin of the SHT4x"
+        depends on HOMEPULSE_KIND_SENSOR
+        range 0 48
+        default 7
+
+endmenu

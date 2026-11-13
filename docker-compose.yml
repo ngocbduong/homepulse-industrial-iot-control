@@ -1,0 +1,128 @@
+# One hub process (API, automation and the MQTT adapter), one broker, five devices.
+# Secrets come from .env (create it once with: python tools/init_env.py). Compose refuses to start without them.
+# Certificates are created on first start by the "certs" service, into the "certs" volume.
+
+x-device: &device
+  build: ./device-simulator
+  depends_on:
+    certs:
+      condition: service_completed_successfully
+    mqtt:
+      condition: service_started
+  # A device that exits with an error (a crash, or the demo's simulated power cut) is started again.
+  restart: on-failure
+
+# Device flags used below:
+#   --tls-dir /certs         this device's own certificate and key; the folder holds nothing else
+#   --hub-timeout-s          how long without a hub heartbeat before the device goes to its unsupervised state
+#   --fault-injection on     lets the demo buttons cause real failures. Simulator only; never on real hardware.
+
+services:
+  certs:
+    image: alpine/openssl:3.3.2
+    entrypoint: ["/bin/sh", "/make-dev-certs.sh"]
+    command: ["hub", "sensor-livingroom-01", "sensor-livingroom-02", "fan-livingroom-01", "light-desk-01", "plug-demo-01"]
+    volumes:
+      - ./tools/make-dev-certs.sh:/make-dev-certs.sh:ro
+      - certs:/certs
+
+  control-plane:
+    build: ./backend
+    restart: unless-stopped   # comes back after a crash and after the machine reboots
+    depends_on:
+      certs:
+        condition: service_completed_successfully
+      mqtt:
+        condition: service_started
+    environment:
+      HOMEPULSE_DB: /app/data/homepulse.db
+      HOMEPULSE_FRONTEND: /app/frontend
+      HOMEPULSE_MQTT_HOST: mqtt
+      HOMEPULSE_MQTT_PORT: "8883"
+      HOMEPULSE_MQTT_TLS_DIR: /certs
+      # Minutes of continuous presence before automation takes over, and quiet time after any fan command.
+      # For a quick demo: HOMEPULSE_DWELL_S=20 HOMEPULSE_HOLD_S=20 docker compose up -d
+      HOMEPULSE_DWELL_S: ${HOMEPULSE_DWELL_S:-300}
+      HOMEPULSE_HOLD_S: ${HOMEPULSE_HOLD_S:-300}
+      HOMEPULSE_OWNER_PASSWORD: ${HOMEPULSE_OWNER_PASSWORD:?run "python tools/init_env.py" first}
+    volumes:
+      - homepulse-data:/app/data
+      - ./frontend:/app/frontend:ro
+      - { type: volume, source: certs, target: /certs, read_only: true, volume: { subpath: hub } }
+    ports:
+      # The hub serves the dashboard, the mobile PWA, the 3D view and the API on one origin.
+      # Reachable from the LAN so a phone can open it; every user endpoint requires login.
+      - "8080:8000"
+
+  mqtt:
+    image: eclipse-mosquitto:2.0
+    restart: unless-stopped
+    depends_on:
+      certs:
+        condition: service_completed_successfully
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./mosquitto/acl:/mosquitto/config/acl:ro
+      - { type: volume, source: certs, target: /mosquitto/certs, read_only: true, volume: { subpath: broker } }
+    # No published port: only containers on this Compose network can reach the broker at all.
+
+  sensor-device:
+    <<: *device
+    command: ["--id", "sensor-livingroom-01", "--kind", "sensor", "--broker", "mqtt", "--port", "8883", "--tls-dir", "/certs",
+              "--warm-after", "4", "--occupancy-after", "6",
+              "--hub-timeout-s", "${HOMEPULSE_HUB_TIMEOUT_S:-900}", "--fault-injection", "on"]
+    volumes:
+      - device-state:/var/lib/homepulse
+      - { type: volume, source: certs, target: /certs, read_only: true, volume: { subpath: sensor-livingroom-01 } }
+
+  backup-sensor-device:
+    <<: *device
+    command: ["--id", "sensor-livingroom-02", "--kind", "sensor", "--broker", "mqtt", "--port", "8883", "--tls-dir", "/certs",
+              "--warm-after", "4", "--occupancy-after", "6",
+              "--hub-timeout-s", "${HOMEPULSE_HUB_TIMEOUT_S:-900}", "--fault-injection", "on"]
+    volumes:
+      - device-state:/var/lib/homepulse
+      - { type: volume, source: certs, target: /certs, read_only: true, volume: { subpath: sensor-livingroom-02 } }
+
+  fan-device:
+    <<: *device
+    command: ["--id", "fan-livingroom-01", "--kind", "fan", "--broker", "mqtt", "--port", "8883", "--tls-dir", "/certs",
+              "--warm-after", "4",
+              "--hub-timeout-s", "${HOMEPULSE_HUB_TIMEOUT_S:-900}", "--fault-injection", "on"]
+    volumes:
+      - device-state:/var/lib/homepulse
+      - { type: volume, source: certs, target: /certs, read_only: true, volume: { subpath: fan-livingroom-01 } }
+
+  light-device:
+    <<: *device
+    command: ["--id", "light-desk-01", "--kind", "light", "--broker", "mqtt", "--port", "8883", "--tls-dir", "/certs",
+              "--warm-after", "4",
+              "--hub-timeout-s", "${HOMEPULSE_HUB_TIMEOUT_S:-900}", "--fault-injection", "on"]
+    volumes:
+      - device-state:/var/lib/homepulse
+      - { type: volume, source: certs, target: /certs, read_only: true, volume: { subpath: light-desk-01 } }
+
+  plug-device:
+    <<: *device
+    command: ["--id", "plug-demo-01", "--kind", "smart_plug", "--broker", "mqtt", "--port", "8883", "--tls-dir", "/certs",
+              "--warm-after", "4",
+              "--hub-timeout-s", "${HOMEPULSE_HUB_TIMEOUT_S:-900}", "--fault-injection", "on"]
+    volumes:
+      - device-state:/var/lib/homepulse
+      - { type: volume, source: certs, target: /certs, read_only: true, volume: { subpath: plug-demo-01 } }
+
+  # Negative tests for the broker. Not started by "up"; run with:  docker compose run --rm acl-check
+  # It mounts EVERY identity's key in order to impersonate them, which is exactly why it is a test tool only.
+  acl-check:
+    build: ./backend
+    profiles: ["tools"]
+    user: "0"
+    command: ["python", "/tools/acl_check.py"]
+    volumes:
+      - ./tools/acl_check.py:/tools/acl_check.py:ro
+      - certs:/allcerts:ro
+
+volumes:
+  homepulse-data:
+  device-state:   # boot history: the simulator's stand-in for flash memory; must outlive the container
+  certs:

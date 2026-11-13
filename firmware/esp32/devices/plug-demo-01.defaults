@@ -1,0 +1,3 @@
+# Smart plug: ESP32-C3, relay output.
+CONFIG_HOMEPULSE_DEVICE_ID="plug-demo-01"
+CONFIG_HOMEPULSE_KIND_SMART_PLUG=y

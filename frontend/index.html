@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b0f14" />
+    <title>HomePulse</title>
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="icon" href="icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="icons/icon-192.png" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body data-tab="devices">
+    <svg width="0" height="0" class="sprite" aria-hidden="true">
+      <symbol id="i-fan" viewBox="-50 -50 100 100"><g fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round">
+        <ellipse cx="0" cy="-24" rx="12" ry="22"/><ellipse cx="0" cy="-24" rx="12" ry="22" transform="rotate(120)"/><ellipse cx="0" cy="-24" rx="12" ry="22" transform="rotate(240)"/><circle r="5"/></g></symbol>
+      <symbol id="i-light" viewBox="-50 -50 100 100"><g fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round">
+        <circle cx="0" cy="-10" r="24"/><path d="M-12 24h24M-7 38h14"/></g></symbol>
+      <symbol id="i-sensor" viewBox="-50 -50 100 100"><g fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round">
+        <rect x="-8" y="-42" width="16" height="50" rx="8"/><circle cx="0" cy="24" r="17"/></g></symbol>
+      <symbol id="i-smart_plug" viewBox="-50 -50 100 100"><g fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round">
+        <rect x="-30" y="-30" width="60" height="60" rx="14"/><path d="M-11 -6v12M11 -6v12"/></g></symbol>
+    </svg>
+
+    <header class="top">
+      <div class="brand"><strong>HomePulse</strong><span id="live" class="live off">Connecting…</span></div>
+      <p id="summary" class="summary muted"></p>
+      <div class="top-actions">
+        <a class="button ghost" href="3d.html">3D view</a>
+        <span id="who" class="muted"></span>
+      </div>
+    </header>
+
+    <main>
+      <section class="status-row tab-devices">
+        <p id="home" class="home-status" aria-live="polite"></p>
+        <div id="alerts" aria-live="polite"></div>
+        <div id="demo" class="demo"></div>
+      </section>
+
+      <section id="devices" class="device-grid tab-devices"></section>
+
+      <div class="side">
+        <section class="panel tab-devices">
+          <div class="panel-head">
+            <h2>Living room · last 2 minutes</h2>
+            <span id="chart-now" class="muted"></span>
+          </div>
+          <svg id="chart" viewBox="0 0 720 250" role="img" aria-label="Temperature, presence and fan speed over the last two minutes"></svg>
+        </section>
+
+        <section class="panel tab-activity">
+          <div class="panel-head">
+            <h2>Activity</h2>
+            <div class="chips" id="event-filter" role="tablist">
+              <button data-filter="all" class="chip active">All</button>
+              <button data-filter="alerts" class="chip">Alerts</button>
+              <button data-filter="security" class="chip">Security</button>
+            </div>
+          </div>
+          <ul id="events" class="events"></ul>
+        </section>
+      </div>
+
+      <details class="panel tab-more wide">
+        <summary>Rules and account</summary>
+        <ul id="automations" class="plain"></ul>
+        <div class="row wrap" id="maintenance">
+          <button class="button" id="evaluate">Check automations now</button>
+          <button class="button" id="offline-scan">Check for offline devices</button>
+        </div>
+        <p id="account" class="muted"></p>
+        <div class="row wrap">
+          <a class="button" href="3d.html">Open 3D view</a>
+          <button class="button" id="notify" hidden>Turn on alert notifications</button>
+          <button class="button" id="logout">Sign out</button>
+        </div>
+        <form id="add-user" class="add-user" hidden>
+          <h3>Add a person</h3>
+          <label>Username <input name="username" required minlength="3" autocapitalize="none" autocomplete="off" /></label>
+          <label>Password (10+ characters) <input name="password" type="password" required minlength="10" autocomplete="new-password" /></label>
+          <label>Role
+            <select name="role">
+              <option value="guest">Guest: can look</option>
+              <option value="member">Member: can control</option>
+              <option value="owner">Owner: can manage</option>
+            </select>
+          </label>
+          <button class="button primary" type="submit">Create account</button>
+        </form>
+      </details>
+    </main>
+
+    <nav class="tabs" aria-label="Sections">
+      <button data-tab="devices" class="active">Devices</button>
+      <button data-tab="activity">Activity</button>
+      <button data-tab="more">More</button>
+    </nav>
+
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

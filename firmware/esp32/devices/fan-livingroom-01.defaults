@@ -1,0 +1,3 @@
+# Living-room fan: ESP32-C6, PWM on the output pin.
+CONFIG_HOMEPULSE_DEVICE_ID="fan-livingroom-01"
+CONFIG_HOMEPULSE_KIND_FAN=y

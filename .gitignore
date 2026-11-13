@@ -1,0 +1,29 @@
+# C++ build artefacts
+device-simulator/build/
+
+# Python runtime and test artefacts
+backend/data/
+backend/*.db
+__pycache__/
+*.pyc
+backend/.pytest_cache/
+
+# Node/editor artefacts
+node_modules/
+.vscode/
+.idea/
+.DS_Store
+
+# Local secrets
+.env
+.env.*
+!.env.example
+
+# Firmware: build output, generated configuration (it holds the Wi-Fi password), fetched components, identities
+firmware/esp32/build/
+firmware/esp32/sdkconfig
+firmware/esp32/sdkconfig.old
+firmware/esp32/managed_components/
+firmware/esp32/dependencies.lock
+firmware/esp32/main/certs/*.crt
+firmware/esp32/main/certs/*.key

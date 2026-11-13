@@ -1,0 +1,10 @@
+# Shared by every HomePulse device. Per-device settings are in devices/<name>.defaults.
+# runtime.cpp uses the same JSON library as the simulator, which reports errors with exceptions.
+CONFIG_COMPILER_CXX_EXCEPTIONS=y
+# Wi-Fi + TLS + C++ does not fit the default 1 MB application slot.
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+# A hung device task restarts the chip; the boot guard then counts the restart.
+CONFIG_ESP_TASK_WDT_EN=y
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=10
