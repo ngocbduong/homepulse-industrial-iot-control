@@ -1,0 +1,6 @@
+# Everything here is built and run inside Linux containers: keep LF line endings on every machine.
+# A shell script checked out with CRLF fails with "bad interpreter".
+* text=auto eol=lf
+*.png binary
+*.mp4 binary
+*.ico binary
