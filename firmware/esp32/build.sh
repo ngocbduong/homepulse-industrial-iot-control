@@ -10,7 +10,7 @@ cd "$(dirname "$0")"
 if [ ! -f main/certs/client.key ]; then
   echo "main/certs is empty: creating THROWAWAY certificates so that the build can link."
   echo "They let the firmware compile; no broker will accept them. See main/certs/README.md."
-  ./make-throwaway-certs.sh
+  bash ./make-throwaway-certs.sh
 fi
 
 only="${1:-}"
