@@ -1,133 +1,127 @@
-# HomePulse v0.4 — Dashboard, Mobile PWA và 3D Security View
+# HomePulse v0.4: Local-First AIoT Device Control System
 
-v0.4 thêm ba client lên trên core của v0.3. Cả ba dùng chung **một API** (REST + WebSocket + đăng nhập) và không cái nào thuộc core.
+HomePulse is a local-first IoT device control system built with a Python (FastAPI) hub, C++17 device firmware/simulators, and an mTLS-authenticated MQTT broker. Three web clients share a single authenticated API (REST + WebSocket) without relying on any external IoT cloud:
 
-| Client | Địa chỉ | Dùng để |
+| Client | URL | Purpose |
 |---|---|---|
-| Dashboard | `http://localhost:8080/` | Xem và điều khiển thiết bị trên máy tính |
-| Mobile (PWA) | cùng địa chỉ, mở trên điện thoại | Cùng trang đó, bố cục một cột + thanh tab dưới; cài được lên màn hình chính |
-| 3D security view | `http://localhost:8080/3d.html` | Chỉ đọc: ba vùng tin cậy, từng message là một chấm chạy, và bài diễn tập tấn công |
+| Dashboard | `http://localhost:8080/` | Monitor and control devices on desktop |
+| Mobile (PWA) | Same URL on mobile | Single-column layout with bottom navigation bar; installable to home screen |
+| 3D Security View | `http://localhost:8080/3d.html` | Read-only visualization of three trust zones, live message flows, and live attack drills |
 
-Kiến trúc theo mô hình C4 (Context, Container, Component, Code), kèm sơ đồ luồng và triển khai: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Hệ thống không dùng cloud IoT; mọi thứ chạy trong nhà.
+- **Video Demo:** [YouTube Demo](https://youtu.be/q4Zxw7C2hjk)
+- **Architecture:** C4 model (Context, Container, Component, Code), sequence flows, and deployment diagrams in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Everything runs locally on the home network with no cloud dependency.
 
-Bài tập tự làm lại: phần C++ chịu lỗi trong [BAI_TAP_CPP.md](BAI_TAP_CPP.md), phần bảo vệ broker trong [BAI_TAP_BROKER.md](BAI_TAP_BROKER.md).
-
-## Chạy
+## Quick Start
 
 ```bash
-python tools/init_env.py        # tạo .env với mật khẩu owner ngẫu nhiên, in mật khẩu ra một lần
+python tools/init_env.py        # generates .env with a random owner password (printed once)
 docker compose up --build -d
 ```
 
-Mở `http://localhost:8080`, đăng nhập `owner` với mật khẩu vừa in (cũng nằm trong `.env`). Dừng và xóa dữ liệu: `docker compose down -v`.
+Open `http://localhost:8080` and sign in as `owner` with the generated password (also saved in `.env`). To stop and remove volumes: `docker compose down -v`.
 
-Mở trên điện thoại: `http://<IP-máy-tính>:8080` khi cùng mạng Wi-Fi. Lưu ý: trình duyệt chỉ cho **cài PWA** qua HTTPS hoặc `localhost`, nên qua HTTP trong LAN bạn dùng được như trang web nhưng chưa có nút cài đặt. Muốn cài: đặt một reverse proxy TLS (Caddy) phía trước và đặt `HOMEPULSE_COOKIE_SECURE=1`.
+To open on a mobile phone on the same Wi-Fi network, visit `http://<host-LAN-IP>:8080`. Note that browsers only allow PWA installation over HTTPS or `localhost`; to install on LAN, place a TLS reverse proxy (such as Caddy) in front and set `HOMEPULSE_COOKIE_SECURE=1`.
 
-## Thay đổi ở hub để phục vụ client
+## Hub Architecture & Security Hardening (v0.4)
 
-| Thay đổi | File | Sửa lỗi nào của v0.3 |
+| Change | File | Issue Addressed from v0.3 |
 |---|---|---|
-| Đăng nhập, phiên bằng cookie `HttpOnly; SameSite=Strict`, băm scrypt, giới hạn dò mật khẩu | `backend/app/adapters/http_auth.py` | REST không xác thực |
-| Ba vai trò `guest < member < owner`, một bảng quyền | `backend/app/domain/policy.py` | — |
-| `actor` lấy từ phiên đăng nhập; lưu `requested_by` | `backend/app/main.py` | `actor` do client tự khai |
-| Thiết bị không còn nói HTTP; báo cáo chỉ vào hub qua broker | `backend/app/adapters/mqtt.py` | ACK/telemetry giả |
-| WebSocket `/ws`, kiểm tra `Origin`, hàng đợi có trần cho mỗi client | `backend/app/adapters/realtime.py` | Dashboard phải hỏi lại mỗi 10 giây |
-| Hub giữ `mode` và `fault` của thiết bị | `backend/app/domain/models.py` | FaultLockout không hiện trên giao diện |
-| ACK nguyên tử (`UPDATE … WHERE status='pending'`) | `backend/app/adapters/sqlite_store.py` | Hai ACK đồng thời cùng lọt |
-| Telemetry không ghi vào audit; đếm cảnh báo bằng SQL theo 24 giờ | `services.py`, `store.py` | Số cảnh báo về 0 |
-| Quét offline và tự động hóa tự chạy mỗi 15 giây | `backend/app/main.py` | AUTO-03 chỉ chạy khi bấm nút |
-| Giao diện phục vụ cùng origin với API, có CSP, không `innerHTML`, bỏ `?api=` | `main.py`, `frontend/` | XSS qua tham số `?api=` |
-| Container chạy user thường; broker chỉ mở trên loopback | `Dockerfile`, `docker-compose.yml` | — |
+| Session login with `HttpOnly; SameSite=Strict` cookies, scrypt password hashing, brute-force rate limiting | `backend/app/adapters/http_auth.py` | Unauthenticated REST endpoints |
+| Three roles (`guest < member < owner`) with a single permission table | `backend/app/domain/policy.py` | Role-based access control |
+| `actor` derived from authenticated session; stored in `requested_by` | `backend/app/main.py` | Client-supplied `actor` spoofing |
+| Devices communicate only through the MQTT broker (no device HTTP endpoints) | `backend/app/adapters/mqtt.py` | Forged HTTP ACK/telemetry |
+| WebSocket `/ws` with `Origin` validation and bounded per-client queues | `backend/app/adapters/realtime.py` | 10-second polling on dashboard |
+| Hub tracks device `mode` and `fault` state | `backend/app/domain/models.py` | `FaultLockout` not visible in UI |
+| Atomic ACK update (`UPDATE ... WHERE status='pending'`) | `backend/app/adapters/sqlite_store.py` | Concurrent duplicate ACKs |
+| Telemetry excluded from audit log; 24-hour alert count queried via SQL | `services.py`, `store.py` | Alert counter resetting to 0 |
+| Background offline sweep and automation loop running every 15 seconds | `backend/app/main.py` | `AUTO-03` only ran on manual click |
+| Frontend served same-origin with API, CSP enabled, no `innerHTML`, `?api=` removed | `main.py`, `frontend/` | XSS via `?api=` query parameter |
+| Containers run as non-root users; broker bound to loopback only | `Dockerfile`, `docker-compose.yml` | Least-privilege container hardening |
 
-## Tự động hóa theo người ở nhà và nhiệt độ
+## Presence & Temperature Automation
 
-Luật nằm trong `backend/app/domain/rules.py` (hai máy trạng thái nhỏ và một hàm quyết định, đều thuần); phần đọc ghi trạng thái nằm trong `backend/app/application/automation.py`.
+Automation rules live in `backend/app/domain/rules.py` (two pure finite-state machines and a pure decision function); state persistence and orchestration live in `backend/app/application/automation.py`.
 
 ```mermaid
 stateDiagram-v2
   [*] --> away
-  away --> arriving: cảm biến thấy có người
-  arriving --> home: vẫn có người sau 5 phút
-  arriving --> away: 2 phút không thấy ai (về rồi đi luôn)
-  home --> away: 10 phút không thấy ai
+  away --> arriving: motion sensor detects presence
+  arriving --> home: presence still detected after 5 min
+  arriving --> away: no presence for 2 min (brief return)
+  home --> away: no presence for 10 min
 ```
 
-| Tình huống | Hệ thống làm gì |
+| Scenario | System Behavior |
 |---|---|
-| Có người vừa về | Chờ 5 phút. Chưa bật gì. |
-| Ở lại quá 5 phút, phòng ≥ 29 °C | Quạt lên ít nhất mức 2 |
-| Phòng nguội xuống ≤ 27 °C | Quạt giảm về mức 1, **không tắt** |
-| Nhiệt độ giữa 27 và 29 °C | Giữ nguyên (hai ngưỡng để quạt không đổi mức liên tục) |
-| Bạn **tắt** quạt bằng tay | Tự động hóa không đụng vào quạt cho tới khi mọi người rời nhà. Có nút "Resume now" nếu đổi ý. |
-| Bạn **bật** quạt bằng tay | Tự động hóa điều chỉnh quạt theo nhiệt độ ngay, không cần chờ 5 phút |
-| Mọi người rời nhà | Quạt tắt, các lựa chọn bằng tay bị xóa; lần về sau bắt đầu lại từ đầu |
-| Vừa có một lệnh tới quạt (tay hoặc tự động) | Không đổi gì trong 5 phút kế tiếp |
-| Quạt đang FaultLockout hoặc offline | Không gửi lệnh |
-| Thiết bị từ chối lệnh | Không gửi lại trong 5 phút (trước đây: gửi lại mỗi 2 giây) |
-| Cảm biến im lặng quá 60 giây | Không quyết định theo nhiệt độ; ghi một cảnh báo |
+| Someone just arrived | Wait 5 minutes. Do not turn anything on yet. |
+| Home > 5 minutes and room >= 29 °C | Set fan to at least level 2 |
+| Room cools to <= 27 °C | Reduce fan to level 1 (do not turn off) |
+| Temperature between 27 and 29 °C | Hold current level (hysteresis band prevents rapid switching) |
+| User manually turns the fan **off** | Automation respects manual override until everyone leaves; "Resume now" button re-enables automation immediately |
+| User manually turns the fan **on** | Automation immediately regulates speed by temperature without waiting 5 minutes |
+| Everyone leaves | Fan turns off and manual overrides clear; next arrival starts fresh |
+| Command just sent to fan (manual or auto) | Hold state for the next 5 minutes |
+| Fan in `FaultLockout` or offline | Do not send commands |
+| Device rejects a command | Back off for 5 minutes (prevents retry storms) |
+| Sensor silent for > 60 seconds | Stop temperature-based decisions and log an alert |
 
-### Demo bấm nút
+### Interactive Demo Scenarios
 
-Dashboard và 3D view đều có hàng nút **Demo**. Bấm một nút là kịch bản chạy từ đầu; bấm lại để chạy lại, **Stop** để dừng.
+Both the Dashboard and 3D Security View provide a **Demo** bar. Click a scenario to run it from the start, click again to replay, or click **Stop** to exit.
 
-| Nút | Thời lượng | Điều cần thấy |
+| Scenario | Duration | Expected Behavior |
 |---|---|---|
-| Comes home and stays | 42 s | Chờ → quạt lên mức 2 → nhiệt độ xuống dưới 27 °C → quạt giảm về mức 1 |
-| Comes in, leaves after 2 minutes | 20 s | Người vào rồi ra; không có gì được bật |
-| Switches the fan off by hand | 76 s | Quạt tự bật, bị tắt tay, giữ tắt dù phòng nóng lại; người rời đi rồi quay lại thì tự động hóa chạy lại |
-| Everyone leaves | 54 s | Quạt đang chạy, người rời đi, sau "10 phút" quạt tắt |
+| Comes home and stays | 42 s | Wait -> fan ramps to level 2 -> room cools below 27 °C -> fan drops to level 1 |
+| Comes in, leaves after 2 minutes | 20 s | Brief entry and exit; no devices activate |
+| Switches the fan off by hand | 76 s | Fan starts automatically, is turned off manually, stays off even as room warms; everyone leaves and returns -> automation resumes |
+| Everyone leaves | 54 s | Fan running, occupancy clears, fan turns off after simulated 10-minute timeout |
 
-Cái gì là thật, cái gì là mô phỏng (`backend/app/demo.py`):
+What is real vs. simulated during demo mode (`backend/app/demo.py`):
 
-- **Mô phỏng:** căn phòng. Trong lúc demo, hub thay số đo của cảm biến bằng một mô hình nhiệt nhỏ (phòng tự nóng lên, nguội đi theo tốc độ quạt) và một người đi theo kịch bản.
-- **Thật:** mọi quyết định (`automation.run`), lệnh đi qua MQTT tới quạt C++, và mô hình nhiệt đọc tốc độ mà quạt thật báo về.
-- **Thời gian nén 30 lần:** 5 phút chờ = 10 giây, 2 phút = 4 giây, 10 phút vắng nhà = 20 giây. Đồng hồ không bị chỉnh nên giờ trong nhật ký vẫn đúng.
+- **Simulated:** The room environment (a lightweight thermal model that heats up and cools down based on actual fan speed, plus a scripted occupant).
+- **Real:** Every automation decision (`automation.run`), MQTT command delivery to the C++ fan process, and thermal feedback driven by the speed reported back by the real fan process.
+- **30x time compression:** 5 min wait = 10 s, 2 min = 4 s, 10 min away timeout = 20 s. System wall clocks remain untouched so audit timestamps stay accurate.
 
-Khi demo kết thúc, cảm biến thật nắm lại quyền và trạng thái nhà quay về "vắng" để hệ thống tự đếm 5 phút thật.
+To test with shortened real timers outside demo mode: `HOMEPULSE_DWELL_S=20 HOMEPULSE_HOLD_S=20 docker compose up -d`.
 
-Thử với thời gian thật rút ngắn (không qua demo): `HOMEPULSE_DWELL_S=20 HOMEPULSE_HOLD_S=20 docker compose up -d`.
+Notes on current sensing limitations:
+- Presence currently relies on a **motion sensor** (the older "desk lamp on = occupied" rule was removed because lamps can be toggled remotely).
+- Standard PIR motion sensors cannot detect a completely stationary person; sitting still for > 10 minutes triggers `away`. Adjust `AWAY_AFTER_S` or substitute an mmWave presence sensor if needed.
+- The default C++ simulator reports a fixed 29.2 °C with continuous presence; cooling and departure branches are verified via deterministic fake-clock tests in `backend/tests/test_automation.py`.
 
-Ba điều cần biết:
+## Live Attack Drill (3D View -> "Run attack drill")
 
-- "Có người" hiện chỉ đến từ **cảm biến chuyển động**. Quy tắc cũ "bật đèn bàn = có người" đã bỏ, vì app có thể được dùng từ xa. Cảm biến không phân biệt chủ nhà với người khác; nhận diện đúng người (điện thoại vào Wi-Fi, nút "Tôi về rồi") chưa làm.
-- Cảm biến chuyển động không thấy người ngồi yên. Ngồi im quá 10 phút sẽ bị coi là vắng nhà và quạt tắt. Muốn khác thì đổi `AWAY_AFTER_S` hoặc dùng cảm biến hiện diện (mmWave).
-- Bộ mô phỏng C++ luôn báo 29,2 °C và luôn có người, nên trên Docker bạn chỉ thấy được: chờ → bật mức 2 → tắt tay → tôn trọng → Resume. Các nhánh nguội dần và rời nhà được kiểm bằng test với đồng hồ giả (`backend/tests/test_automation.py`).
+Four **live** probes executed against the running stack. Measured outcomes in v0.4:
 
-## Bài diễn tập tấn công (3D view → "Run attack drill")
-
-Bốn lần thử **thật** vào chính hệ thống đang chạy. Kết quả đo được trên v0.4 như sau:
-
-| Lần thử | Kết quả | Vì sao |
+| Probe | Result | Enforcement Mechanism |
 |---|---|---|
-| Gửi lệnh không đăng nhập | Bị chặn (401) | `http_auth.require` |
-| Giả ACK của thiết bị qua HTTP | Bị chặn (404) | Endpoint đó không còn tồn tại: thiết bị không nói HTTP |
-| Đặt lệnh thẳng vào broker, bỏ qua hub | Bị chặn | Broker đòi chứng chỉ; kẻ lạ không có |
-| Gửi `setLevel 9` thẳng tới quạt, bỏ qua hub | Bị chặn | Như trên. Trước Bước D: tới được quạt và quạt tự từ chối |
+| Unauthenticated REST command | Blocked (401) | `http_auth.require` |
+| Forged device ACK over HTTP | Blocked (404) | Endpoint removed; devices never speak HTTP |
+| Direct command published to broker, bypassing hub | Blocked | Broker requires mutual TLS client certificate |
+| Out-of-range `setLevel 9` sent directly to fan | Blocked | Blocked at broker mTLS; even if bypassed, device FSM rejects out-of-range values |
 
-Lần thử thứ tư là phiên bản thu nhỏ của các vụ tủ đông siêu thị châu Âu bị đặt lên 50 °C (11/2026): một giá trị không ai vận hành lại chọn, gửi tới bộ điều khiển qua kênh điều khiển. Giờ có hai lớp chặn nó: broker không cho kẻ lạ vào, và nếu lớp đó thủng thì FSM của thiết bị vẫn từ chối giá trị ngoài khoảng.
+The fourth probe models real-world operational safety incidents where out-of-range setpoints are injected onto a control bus. Defense in depth blocks it at two independent layers: broker mTLS authentication and device-side FSM bounds checking.
 
-Hai dòng cuối đã tự chuyển từ "Went through" và "Device refused" sang "Blocked" sau khi làm Bước D, không cần sửa giao diện: trang này đo, không giả định.
+### Broker Security (mTLS & Topic ACLs)
 
-### Bảo vệ broker (Bước D)
-
-| Lớp | Cấu hình | Tác dụng |
+| Layer | Configuration | Protection |
 |---|---|---|
-| Mã hóa và danh tính | Broker chỉ nghe TLS trên 8883, bắt buộc chứng chỉ do CA riêng ký. Không còn cổng 1883, không cổng nào mở ra máy chủ | Kẻ lạ không kết nối được |
-| Mỗi thiết bị một khóa | `tools/make-dev-certs.sh` cấp 7 chứng chỉ lần chạy đầu; mỗi container chỉ được mount thư mục khóa của chính nó | Lấy được một thiết bị chỉ lấy được một danh tính |
-| ACL theo topic | `mosquitto/acl`: thiết bị chỉ ghi báo cáo của mình và đọc lệnh của mình | Thiết bị bị chiếm không ra lệnh, không nghe lén, không giả danh thiết bị khác |
-| Hub kiểm người trả lời | Hub lấy ID thiết bị từ topic, không từ payload; từ chối ACK đến từ thiết bị khác | Thiết bị A không xác nhận hộ lệnh của thiết bị B |
+| Transport encryption & identity | Broker listens only on TLS port 8883 with mandatory private-CA client certs; port 1883 disabled and no ports exposed to host | Unauthenticated clients cannot connect |
+| Per-device credentials | `tools/make-dev-certs.sh` issues 7 individual certificates on first boot; each container mounts only its own key directory | Compromising one device yields only one identity |
+| Topic-level ACLs | `mosquitto/acl` restricts each device to publishing its own telemetry and subscribing only to its own command topic | Compromised device cannot issue commands, eavesdrop, or impersonate peers |
+| Hub-side sender verification | Hub derives device ID from the authenticated MQTT topic rather than the payload; rejects mismatched ACKs | Device A cannot acknowledge commands for Device B |
 
-Bài diễn tập đóng vai kẻ lạ. Để đóng vai **thiết bị bị chiếm**, chạy:
+To test the **compromised-device** threat model against broker ACLs:
 
 ```bash
-docker compose run --rm acl-check     # 6 phép thử, mỗi phép có đối chứng
+docker compose run --rm acl-check     # 6 ACL tests with control checks
 ```
 
-Giới hạn: đây là chứng chỉ phát triển. Khóa của CA nằm trong volume Docker, chứng chỉ hết hạn sau 365 ngày, chưa có cơ chế thu hồi. Thiết bị bị chiếm vẫn báo sai được số đo của chính nó.
+*Limitation:* Development certificates are stored in a Docker volume with 365-day validity and no CRL/revocation yet. A compromised device can still report falsified readings for its own sensor.
 
-## Kiểm thử
+## Verification & Testing
 
-Hub (106 test, gồm test canh ranh giới các lớp và test adapter MQTT không cần broker):
+**Python Hub (106 Pytest tests**, including architecture boundary tests and broker-free MQTT adapter tests):
 
 ```bash
 cd backend
@@ -135,78 +129,57 @@ pip install -r requirements.txt -r requirements-dev.txt
 PYTHONPATH=. pytest -q
 ```
 
-Thiết bị C++ (61 test GoogleTest: 29 cho máy trạng thái và bộ canh boot, 5 cho phép tính của cảm biến SHT4x, 27 cho runtime với đồng hồ giả): chạy ngay trong lúc build image (`docker compose build`); test hỏng thì không ra image. Các bước chất lượng của CI (clang-format, cppcheck, clang-tidy với cảnh báo là lỗi) đều qua trên Ubuntu 24.04.
+**C++17 Device Core (61 GoogleTest tests:** 29 for FSM and boot guard, 5 for SHT4x sensor math, 27 for deterministic fake-clock runtime): executed automatically during `docker compose build` (build fails if any test fails). Static analysis and formatting checks (`clang-format`, `cppcheck`, `clang-tidy` with warnings as errors) pass on Ubuntu 24.04.
 
-## Khi có sự cố: mất mạng, mất điện, hỏng cảm biến
+## Fault Tolerance & Recovery ("Break it" Panel)
 
-Dashboard và 3D view có hàng nút **Break it** (cần quyền owner). Mỗi nút gây một sự cố **thật** trên hệ thống đang chạy; phản ứng bạn thấy là của hệ thống, không phải kịch bản.
+Both the Dashboard and 3D View include a **Break it** fault-injection bar (requires `owner` role). Each button injects a **real** fault into the running stack:
 
-| Sự cố | Hệ thống phản ứng (đo trên Docker) | Cơ chế |
+| Fault | Observed Behavior (Docker Stack) | Mechanism |
 |---|---|---|
-| **Quạt mất điện** | Broker báo offline ngay; 0,5 giây sau quạt nối lại, ở trạng thái Off, số boot tăng 1. Hub ghi "Restarted" và đưa trạng thái nhà về "vắng" để cảm nhận lại từ đầu | `bootId` lưu bền; Last Will |
-| **Quạt mất mạng 25 giây** | Vài giây sau thẻ quạt chuyển Offline. Lệnh gửi lúc này bị từ chối (409), không xếp hàng. Có mạng lại thì quạt tự nối, không lệnh cũ nào chạy | Last Will; hub không nhận lệnh cho thiết bị offline; lệnh hết hạn sau 30 giây ở cả hub và thiết bị |
-| **Cảm biến chính hỏng 45 giây** | Tự động hóa chuyển sang cảm biến dự phòng, ghi cảnh báo; cảm biến chính trở lại thì dùng lại | Chuỗi nguồn đo trong `automation.read_room()` |
-| **Cả hai cảm biến hỏng** | Lấy nhiệt độ từ cảm biến tích hợp của quạt. "Có người hay không" là **không biết**: trạng thái nhà đứng yên, quạt giữ nguyên | Như trên (kiểm bằng test, chưa có nút) |
-| **Hub im lặng** | Sau 15 phút không thấy nhịp tim của hub: ổ cắm tự tắt, quạt và đèn giữ nguyên | Nhịp tim `homepulse/hub/heartbeat`; sự kiện `HubSilent` trong `fsm.cpp` |
-| **Hub sập** | Tự khởi động lại trong vài giây; dữ liệu và phiên đăng nhập còn nguyên; trạng thái nhà về "vắng" | `restart: unless-stopped`; SQLite trên volume |
-| **Quạt khởi động lại liên tục** | Lần khởi động thứ 5 liên tiếp mà không lần nào chạy nổi 30 giây, quạt tự khóa (`boot_loop`) và từ chối bật; khởi động lại không gỡ được khóa. Hub báo động mức nghiêm trọng. Owner bấm "Clear fault" để mở | `register_boot()` trong core C++ |
+| **Fan power loss** | Broker marks offline immediately; fan reconnects after 0.5 s in `Off` state with `bootId` incremented. Hub logs "Restarted" and resets occupancy to `away` | Persistent `bootId`; MQTT Last Will |
+| **Fan network outage (25 s)** | Card switches to Offline within seconds. Commands return 409 (never queued). On reconnect, stale commands are never executed | MQTT Last Will; hub rejects offline targets; 30 s command TTL (`expires_at_ms`) |
+| **Primary sensor failure (45 s)** | Automation fails over to backup sensor and logs an alert; reverts automatically when primary recovers | Sensor fallback chain in `automation.read_room()` |
+| **Both sensors fail** | Falls back to fan's onboard temperature sensor; occupancy becomes unknown, holding current state safely | Same fallback chain (verified in unit tests) |
+| **Hub silent (> 15 min)** | Smart plug shuts down safely; fan and light hold current state | `homepulse/hub/heartbeat`; `HubSilent` event in `fsm.cpp` |
+| **Hub crash** | Container restarts within seconds; SQLite state and sessions persist; occupancy resets to `away` | `restart: unless-stopped`; persistent SQLite volume |
+| **Fan boot loop** | After 5 consecutive restarts failing within 30 s, fan locks itself out (`boot_loop`) and refuses power-on across reboots. Hub raises critical alert; `owner` must click "Clear fault" | `register_boot()` in C++ core |
 
-Thay đổi trong hợp đồng message (chỉ thêm, không đổi tên topic): telemetry có `bootId`; lệnh có `expires_at_ms`; topic mới `homepulse/devices/{id}/status` (retained, có Last Will) và `homepulse/hub/heartbeat`.
+*Note:* The fault-injection topic (`--fault-injection on` in compose) is restricted by ACL to `hub` only and must be disabled on production hardware.
 
-Vì database đổi cấu trúc, lần đầu chạy bản này cần `docker compose down -v`. Từ đó về sau, khởi động lại hay tạo lại container thiết bị **không** cần xóa dữ liệu nữa.
+### Local Operation Without Wi-Fi (Design Trade-offs)
 
-Thông báo cho người dùng: thiết bị offline hiện thành băng đỏ trên dashboard; mất kết nối tới hub cũng vậy. Trong "Rules and account" có nút bật thông báo hệ thống cho các cảnh báo, hoạt động khi trang đang mở. Thông báo khi đã đóng trang cần Web Push, mà trình duyệt chỉ cho phép qua HTTPS.
-
-Giới hạn còn lại:
-
-- Các nút Break it gửi lệnh mô phỏng tới thiết bị (`--fault-injection on` trong compose); ACL chỉ cho `hub` ghi vào topic đó. Trên phần cứng thật phải bỏ cả topic lẫn quyền này.
-- Khi mất mạng, thiết bị không tự chạy luật nhiệt độ: luật vẫn nằm ở hub. Muốn chạy cục bộ thật sự cần công nghệ ở mục "Chạy cục bộ khi mất Wi-Fi" bên dưới.
-- Cảm biến dự phòng ở đây là tiến trình thứ hai cùng loại. Hai cảm biến thật cùng hãng, cùng nguồn điện có thể hỏng cùng lúc.
-
-### Chạy cục bộ khi mất Wi-Fi: các lựa chọn
-
-HomePulse hiện phụ thuộc Wi-Fi nhà giữa thiết bị và hub. Các hướng để bớt phụ thuộc:
-
-| Công nghệ | Ý tưởng | Lưu ý |
+| Option | Concept | Trade-offs |
 |---|---|---|
-| **Thread + Matter** | Thiết bị tạo mạng lưới riêng (mesh), điều khiển cục bộ không cần Internet | Cần border router còn điện; một số hệ sinh thái vẫn báo thiết bị "unavailable" khi mất Internet, tùy cách hub hiện thực |
-| **Zigbee** | Mesh riêng qua một coordinator cục bộ | Trưởng thành, rẻ; cần coordinator |
-| **Luật chạy ngay trên thiết bị** | Thiết bị giữ một bản luật tối thiểu (ví dụ quạt tự giảm khi nguội) | Không cần mạng; đây là hướng hợp nhất với kiến trúc hiện tại, mở rộng từ nhánh `HubSilent` của `step()` |
-| **Liên kết trực tiếp thiết bị–thiết bị** (binding) | Công tắc điều khiển đèn không qua hub | Có báo cáo thực tế rằng liên kết ngừng hoạt động khoảng một phút sau khi border router mất điện; phải tự thử trước khi tin |
-| **BLE dự phòng** | Điện thoại nối thẳng thiết bị khi mạng hỏng | Tôi không tìm được nguồn tin cậy xác nhận cách này hoạt động ổn định; coi là chưa kiểm chứng |
+| **Thread + Matter** | Local mesh network independent of Internet | Requires powered border router; some ecosystems still mark devices unavailable offline |
+| **Zigbee** | Dedicated local mesh via coordinator | Mature and low-cost; requires coordinator hardware |
+| **On-device fallback rules** | Minimal local safety/cooling rules on the MCU | Zero network dependency; cleanest extension of the existing `HubSilent` branch in `step()` |
+| **Direct device-to-device binding** | Switch controls light directly without hub | Behavior during border-router power loss requires hardware validation |
+| **BLE fallback** | Direct phone-to-device control | Unverified reliability for continuous control |
 
-## Hai quyết định đã chốt
+## Design Decisions
 
-- `fault.reset` → chỉ `owner` (lý do ghi trong `backend/app/policy.py`).
-- Nhà trống → quạt tắt hẳn (lý do ghi trong `fan_level_when_nobody_home()`, `backend/app/automation.py`).
+- **`fault.reset` restricted to `owner` only** (rationale documented in `backend/app/domain/policy.py`).
+- **Empty home turns fan off completely** (rationale documented in `fan_level_when_nobody_home()`, `backend/app/application/automation.py`).
 
-Cả hai test liên quan đọc thẳng bảng quyền và hàm quyết định, nên nếu bạn đổi ý, chỉ cần sửa một dòng và test vẫn đúng.
+## Documentation
 
-Câu hỏi còn mở: `off` vừa là "tắt" vừa là "xóa lỗi". Có nên tách thành hai lệnh không? Nếu tách, phải sửa FSM C++ (Bước A của hướng dẫn).
-
-## Tài liệu
-
-| File | Nội dung |
+| File | Contents |
 |---|---|
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Kiến trúc theo C4, sơ đồ luồng, triển khai, câu hỏi về cloud |
-| [docs/mqtt-contract.md](docs/mqtt-contract.md) | Topic, payload và các quy tắc giữa thiết bị và hub |
-| [docs/requirements-traceability.md](docs/requirements-traceability.md) | Từng yêu cầu, nơi hiện thực, và test chứng minh |
-| [BAI_TAP_CPP.md](BAI_TAP_CPP.md) | 6 bài tập tự viết lại phần C++ |
-| [BAI_TAP_BROKER.md](BAI_TAP_BROKER.md) | 6 bài tập tự làm lại phần bảo vệ broker |
-| [docs/CHECKLIST_THIET_BI_THAT.md](docs/CHECKLIST_THIET_BI_THAT.md) | Các bước thử trên điện thoại thật, việc đã làm và chưa làm cho phần cứng thật, chip nào cho loại thiết bị nào |
-| [firmware/esp32/README.md](firmware/esp32/README.md) | Firmware ESP-IDF của năm thiết bị: thiết bị nào dùng chip nào, cách build, kích thước. Biên dịch được, **chưa chạy trên board** |
-| `../HUONG_DAN_CODE_CORE_HOMEPULSE_A_Z.md` | Lộ trình học từ A đến Z và kiến trúc đích |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | C4 architecture diagrams, sequence flows, deployment topology |
+| [docs/mqtt-contract.md](docs/mqtt-contract.md) | MQTT topics, JSON payloads, and device-hub protocol rules |
+| [docs/requirements-traceability.md](docs/requirements-traceability.md) | Requirements mapped to implementation modules and verifying tests |
+| [firmware/esp32/README.md](firmware/esp32/README.md) | ESP-IDF firmware for all five devices (ESP32-C6 / ESP32-C3); compiles cleanly from shared C++ core |
 
-## Chưa làm (vẫn thuộc lộ trình trong file hướng dẫn)
+## Known Limitations & Roadmap
 
-- HTTP giữa trình duyệt và hub chưa mã hóa: đây là liên kết yếu nhất còn lại ("Weak" trong 3D view).
-- Chứng chỉ mới ở mức phát triển: chưa có thu hồi, chưa có cấp phát lúc sản xuất.
-- Thông báo đẩy khi đã đóng trang và ứng dụng Flutter chưa làm (Bước G).
-- Trong hub: `store` vẫn được tạo lúc import, ID của quạt và cảm biến vẫn là hằng số, luật tự động chưa là dữ liệu (Bước E, F).
-- Firmware cho ESP32-C6/C3 biên dịch được từ cùng mã nguồn với bộ mô phỏng, nhưng chưa chạy trên phần cứng thật; giao diện chưa thử trên điện thoại thật: xem [docs/CHECKLIST_THIET_BI_THAT.md](docs/CHECKLIST_THIET_BI_THAT.md).
+- Browser-to-hub HTTP is currently unencrypted on LAN (flagged as "Weak" in the 3D Security View; place behind Caddy/TLS for production).
+- Development certificates lack revocation (CRL/OCSP) and production provisioning.
+- Web Push notifications (when the browser tab is closed) and native mobile client are planned for a future milestone.
+- ESP-IDF firmware builds cleanly for ESP32-C6/C3 from the same C++ core as the simulator and unit tests, awaiting full physical hardware validation.
 
-## Giới hạn an toàn
+## Safety Notice
 
-Chỉ dùng với thiết bị mô phỏng hoặc phần cứng điện áp thấp. Không điều khiển thiết bị điện lưới, sưởi, khóa cửa, thiết bị y tế.
+For use only with simulated devices or low-voltage educational/prototyping hardware. Do not use to control mains-powered appliances, heaters, door locks, or medical equipment.
 
-Three.js (`frontend/vendor/`) theo giấy phép MIT, xem `frontend/vendor/THREE-LICENSE`.
+Three.js (`frontend/vendor/`) is licensed under the MIT License; see `frontend/vendor/THREE-LICENSE`.
