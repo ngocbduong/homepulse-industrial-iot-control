@@ -27,3 +27,6 @@ firmware/esp32/managed_components/
 firmware/esp32/dependencies.lock
 firmware/esp32/main/certs/*.crt
 firmware/esp32/main/certs/*.key
+
+# Local study notes
+BAI_TAP_*.md
