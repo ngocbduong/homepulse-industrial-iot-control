@@ -3,20 +3,33 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0b0f14" />
-    <title>HomePulse · Security view</title>
+    <meta name="theme-color" content="#ffffff" />
+    <title>HomePulse · 3D view</title>
     <link rel="icon" href="icons/icon-192.png" />
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="view3d.css" />
   </head>
-  <body class="view3d">
+  <body class="view3d" data-view="home">
     <div id="stage">
-      <canvas id="scene" aria-label="3D map of devices, broker, hub and the links between them"></canvas>
-      <div id="labels" aria-hidden="true"></div>
-      <div id="hud" aria-live="polite">
-        <strong id="hud-temp">– °C</strong>
-        <span id="hud-fan"></span>
-        <span id="hud-home"></span>
+      <div id="now" aria-live="polite">
+        <strong id="now-temp">– °C</strong>
+        <span id="now-home" class="pill">Connecting…</span>
+        <p id="now-story"></p>
+      </div>
+      <div id="view">
+        <canvas id="scene" aria-label="Your home in 3D: devices, people, the hub, and the messages between them"></canvas>
+        <div id="labels"></div>
+        <section id="card" hidden aria-live="polite"></section>
+        <section id="player" hidden aria-label="Demo in progress">
+          <div><b id="player-title"></b><span id="player-left"></span><button id="player-stop" class="button" type="button">Stop</button></div>
+          <p id="player-note" aria-live="polite"></p>
+          <div class="demo-progress"><i id="player-bar"></i></div>
+        </section>
+        <div id="help">
+          <span>Drag to look around · scroll or pinch to zoom · click anything to see what it does</span>
+          <label class="check"><input id="reports" type="checkbox" checked /> Show device reports</label>
+          <button id="reset" class="button" type="button">Reset view</button>
+        </div>
       </div>
     </div>
 
@@ -25,40 +38,68 @@
         <a class="button ghost" href="./">← Dashboard</a>
         <span id="live" class="live off">Connecting…</span>
       </header>
-      <h1>3D view</h1>
-      <p class="muted">Who talks to whom, what protects each link, and how the home reacts when someone comes and goes.</p>
+      <div id="views" class="segmented" role="group" aria-label="What to look at">
+        <button type="button" data-view="home">Home</button>
+        <button type="button" data-view="messages">Messages</button>
+        <button type="button" data-view="security">Security</button>
+      </div>
 
-      <section>
-        <h2>Occupancy demo</h2>
-        <div id="demo" class="demo"></div>
-      </section>
+      <div data-for="home">
+        <p class="muted">This is your home right now. Everything you see moves when the real device does.</p>
+        <section>
+          <h2>Devices</h2>
+          <ul id="readout" class="plain"></ul>
+        </section>
+        <section>
+          <h2>See it react</h2>
+          <div id="demo" class="demo"></div>
+        </section>
+      </div>
 
-      <section>
-        <h2>Links</h2>
-        <ul id="links" class="plain"></ul>
-      </section>
+      <div data-for="messages">
+        <p class="muted">Devices never talk to you directly. Each letter flying through the house is a real message.</p>
+        <section>
+          <h2>What happens when you press a button</h2>
+          <ol class="steps">
+            <li><i class="letter command"></i><span><b>You → Hub.</b> Your app asks for something, for example “fan to speed 2”.</span></li>
+            <li><i class="letter command"></i><span><b>Hub → Broker.</b> The hub checks that you are allowed, then posts the command.</span></li>
+            <li><i class="letter command"></i><span><b>Broker → Device.</b> The broker is the post office: it delivers to the right device.</span></li>
+            <li><i class="letter ack"></i><span><b>And back.</b> The device answers “done”. Only then does the app show the change.</span></li>
+          </ol>
+        </section>
+        <section>
+          <h2>Colours</h2>
+          <ul class="legend plain">
+            <li><i class="letter telemetry"></i>Device report</li>
+            <li><i class="letter command"></i>Command</li>
+            <li><i class="letter ack"></i>“Done”</li>
+            <li><i class="letter bad"></i>Refused or hostile</li>
+          </ul>
+          <p class="muted">Every device reports every 2 seconds, even when nothing changes. Commands are rarer.</p>
+        </section>
+        <section>
+          <h2>Latest commands</h2>
+          <ul id="messages" class="plain feed"></ul>
+        </section>
+      </div>
 
-      <section>
-        <h2>Attack drill</h2>
-        <p class="muted">Four real attempts against this hub. Nothing is simulated: every result is what actually happened.</p>
-        <button id="drill" class="button primary">Run attack drill</button>
-        <ol id="drill-results" class="plain"></ol>
-      </section>
-
-      <section>
-        <h2>Messages</h2>
-        <ul class="legend plain">
-          <li><i class="c-telemetry"></i>Device report</li>
-          <li><i class="c-command"></i>Command</li>
-          <li><i class="c-ack"></i>Device confirmed</li>
-          <li><i class="c-bad"></i>Refused or hostile</li>
-        </ul>
-      </section>
-
-      <section>
-        <h2>Security log</h2>
-        <ul id="sec-events" class="events"></ul>
-      </section>
+      <div data-for="security">
+        <p class="muted">Who could listen in or give orders? A solid line is encrypted; a dashed line can be read by others on your network.</p>
+        <section>
+          <h2>Try to break in</h2>
+          <p class="muted">Four real attempts against this hub. Nothing is simulated: every result is what actually happened.</p>
+          <button id="drill" class="button primary" type="button">Run attack drill</button>
+          <ol id="drill-results" class="plain"></ol>
+        </section>
+        <section>
+          <h2>Links</h2>
+          <ul id="links" class="plain"></ul>
+        </section>
+        <section>
+          <h2>Security log</h2>
+          <ul id="sec-events" class="events"></ul>
+        </section>
+      </div>
     </aside>
 
     <script type="module" src="view3d.js"></script>

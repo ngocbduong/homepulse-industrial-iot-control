@@ -90,7 +90,7 @@ flowchart TB
 
   subgraph browser["Trình duyệt của người dùng"]
     dash["<b>Dashboard và PWA</b><br/>[JavaScript thuần]<br/>Thẻ thiết bị, biểu đồ 2 phút,<br/>nút demo và gây sự cố"]
-    view3d["<b>3D view</b><br/>[JavaScript + Three.js]<br/>Vùng tin cậy, message dạng chấm chạy,<br/>người ra vào, diễn tập tấn công"]
+    view3d["<b>3D view</b><br/>[JavaScript + Three.js]<br/>Ngôi nhà 3D: thiết bị, người ra vào,<br/>message dạng lá thư, diễn tập tấn công"]
   end
 
   subgraph home["HomePulse — chạy trong nhà, một máy"]

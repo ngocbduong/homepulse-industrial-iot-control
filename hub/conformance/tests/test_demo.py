@@ -59,10 +59,11 @@ def test_leave_again_scenario_switches_nothing_on() -> None:
 
 
 def test_manual_off_scenario_is_respected_until_the_person_has_left() -> None:
-    commands, transitions, _ = play("manual_off")
+    commands, transitions, frames = play("manual_off")
     assert [(c[0], c[2], c[3]) for c in commands] == [
         ("automation", 2, "hot"), ("user", None, None), ("automation", 2, "hot")]
     assert transitions == ["arriving", "home", "away", "arriving", "home"]
+    assert frames[0]["elapsedSeconds"] < frames[0]["userOffAtSeconds"]   # announced ahead: the 3D view needs time to walk
 
 
 def test_everyone_leaves_scenario_stops_the_fan() -> None:

@@ -19,7 +19,7 @@ Chuẩn bị: máy tính và điện thoại cùng mạng Wi-Fi; `docker compose
 | 6 | Chuyển tab Activity, More | Nội dung đổi, thanh tab không che nội dung cuối | |
 | 7 | Tắt Wi-Fi điện thoại 10 giây rồi bật lại | Băng đỏ "No connection to the hub", rồi tự "Live" lại | |
 | 8 | Khóa màn hình 1 phút rồi mở | Tự nối lại, số liệu đúng | |
-| 9 | Mở `/3d.html` | Cảnh 3D hiện; xoay bằng một ngón, phóng bằng hai ngón | |
+| 9 | Mở `/3d.html` | Ngôi nhà 3D hiện; xoay bằng một ngón, phóng bằng hai ngón, chạm vào thiết bị thì có thẻ giải thích | |
 | 10 | Bấm một nút Demo | Biểu đồ và trạng thái chạy theo | |
 | 11 | Safari trên iPhone (nếu có) | Như trên. Đây là trình duyệt có nhiều khác biệt nhất | |
 

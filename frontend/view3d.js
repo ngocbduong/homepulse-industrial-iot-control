@@ -1,227 +1,301 @@
-// 3D security view: a read-only client of the same REST + WebSocket API the dashboard uses.
-// It draws the three trust zones, the links between them, and every message as a moving dot.
-import * as THREE from "./vendor/three.module.min.js";
-import { OrbitControls } from "./vendor/OrbitControls.js";
+// 3D view: a read-only client of the same REST + WebSocket API the dashboard uses.
+// view3d-models.js builds what stands in the house, view3d-scene.js handles camera, labels and letters;
+// this file turns the hub's messages into what they show and into plain sentences.
+import { Vector3 } from "./vendor/three.module.min.js";
 import { api, AuthError, connect, el, ensureLogin, FAULT_TEXT, mountDemo, timeOf, toast } from "./common.js";
+import { buildDevice, buildHouse, buildPerson, buildServer, DOOR_X } from "./view3d-models.js";
+import { createStage } from "./view3d-scene.js";
 
 const $ = (selector) => document.querySelector(selector);
-const COLOR = { telemetry: 0x4aa8ff, command: 0xf5a524, ack: 0x2dd4a0, bad: 0xff5c5c, highlight: 0xffffff,
-                protected: 0x2dd4a0, weak: 0xf5a524, open: 0xff5c5c, unknown: 0x7d8b99 };
+const COLOR = { telemetry: 0x2f7fc4, command: 0xe0740a, ack: 0x25883f, bad: 0xc42b2b, highlight: 0xffffff,
+                protected: 0x25883f, weak: 0xd98a00, open: 0xc42b2b, unknown: 0x8d969d };
 const STATUS_TEXT = { protected: "Protected", weak: "Weak", open: "Open", unknown: "Not measured" };
 const OUTCOME_TEXT = { blocked: "Blocked", open: "Went through", accepted: "Device obeyed", refused_by_device: "Device refused",
                        unreachable: "Could not test", skipped: "Skipped" };
-const MAX_DOTS = 160;
+const HOT_C = 29, COOL_C = 27;   // the same limits the hub's fan rule uses
 
-// ---- scene -----------------------------------------------------------------------------------------------
-const canvas = $("#scene");
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x0b0f14);
-const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 200);
-camera.position.set(10, 13, 19);
-const controls = new OrbitControls(camera, canvas);
-controls.target.set(0.8, 0, 0.4);
-controls.enableDamping = true;
-controls.maxPolarAngle = Math.PI / 2.15;
-controls.minDistance = 8;
-controls.maxDistance = 42;
+// ---- the house --------------------------------------------------------------------------------------------
+const stage = createStage($("#scene"), $("#labels"), select);
+const house = buildHouse(stage.scene);
+const server = buildServer(stage.scene);
+const devices = new Map();   // id -> device as the hub describes it
+const things = new Map();    // id -> { label, port, model? }
 
-scene.add(new THREE.AmbientLight(0xffffff, 1.1));
-const sun = new THREE.DirectionalLight(0xffffff, 1.6);
-sun.position.set(6, 12, 8);
-scene.add(sun);
-scene.add(new THREE.GridHelper(26, 26, 0x263340, 0x161e27));
+function place(id, title, { root, label, port, model = null }, options = {}) {
+  things.set(id, { label: stage.addLabel(label, title, { id, ...options }), port, model });
+  stage.addPickable(id, root);
+}
+place("hub", "Hub", server.hub);
+place("broker", "Broker", server.broker);
+const you = buildPerson(stage.scene, { shirt: 0x2f7fc4, holds: "phone" });
+you.root.position.set(-6.7, -0.12, 4.0);
+you.root.rotation.y = Math.PI - 0.3;
+place("client", "You", { root: you.root, port: new Vector3(-6.65, 1.35, 3.65), label: new Vector3(-6.7, 1.75, 4.0) }, { className: "you", views: ["messages", "security"] });
+const stranger = buildPerson(stage.scene, { shirt: 0x3d3f46, holds: "laptop", hood: true });
+stranger.root.position.set(-2.3, -0.12, 4.0);
+stranger.root.rotation.y = Math.PI + 0.7;
+place("intruder", "Stranger on your Wi-Fi", { root: stranger.root, port: new Vector3(-2.5, 1.25, 3.7), label: new Vector3(-2.3, 1.75, 4.0) }, { className: "stranger" });
+let strangerUntil = 0;
 
-const labels = $("#labels");
-const tracked = [];   // { position: Vector3, lift, node: HTMLElement }
-function addLabel(position, lift, className, title) {
-  const sub = el("small", {});
-  const node = el("div", { class: `label ${className}` }, el("span", { text: title }), el("br"), sub);
-  labels.append(node);
-  tracked.push({ position, lift, node });
-  return { node, sub };
+for (const [text, x] of [["STUDY", -4.8], ["LIVING ROOM", 0], ["KITCHEN", 4.5]]) stage.addLabel(new Vector3(x, 0, 2.35), text, { className: "room", views: ["home"] });
+
+function connectThings(a, b, lift) { stage.connectPorts(a, things.get(a).port, b, things.get(b).port, lift); }
+connectThings("client", "hub", 0.5);
+connectThings("hub", "broker", 0.5);
+stage.connectPorts("visitor", new Vector3(-1.5, 1.2, -1.0), "hub", things.get("hub").port, 0.9);   // where the person in a demo presses the fan's switch
+connectThings("intruder", "hub", 1.1);
+connectThings("intruder", "broker", 0.5);
+const links = [{ a: "client", b: "hub", link: "client-hub" }, { a: "hub", b: "broker", link: "hub-broker" }];   // devices are added later
+
+// ---- views: the same house, looked at with a different question ---------------------------------------------
+let view = "home";
+function showView(name) {
+  view = ["home", "messages", "security"].includes(name) ? name : "home";
+  document.body.dataset.view = view;
+  for (const button of document.querySelectorAll("#views button")) {
+    button.classList.toggle("active", button.dataset.view === view);
+    button.setAttribute("aria-pressed", String(button.dataset.view === view));
+  }
+  history.replaceState(null, "", view === "home" ? location.pathname : `#${view}`);
+  paintLinks();
+  stage.show(view);
+}
+for (const button of document.querySelectorAll("#views button")) button.onclick = () => showView(button.dataset.view);
+$("#reset").onclick = () => stage.reset();
+
+// ---- someone coming and going -------------------------------------------------------------------------------
+const HOME_COLOR = { away: 0xaeb6bd, arriving: 0xf0a020, home: 0x2fae5a };
+// One route: from outside through the door to the middle of the room, and on around the table to the fan.
+const ROUTE = [[DOOR_X, -5.4], [DOOR_X, -2.6], [1.55, 0.5], [-1.15, 0.6], [-1.3, -1.0]].map(([x, z]) => new Vector3(x, 0, z));
+const REACHED = ROUTE.map((_, i) => ROUTE.slice(0, i).reduce((sum, point, j) => sum + point.distanceTo(ROUTE[j + 1]), 0));
+const [, AT_DOOR, IN_ROOM, , AT_FAN] = REACHED;
+const FAN_SIDE = Math.atan2(-0.75, -0.55);   // from there, the way to look at the fan
+const PACE = 2.4;
+const visitor = buildPerson(stage.scene, { shirt: 0xd9822b });
+const visitorLabel = stage.addLabel(visitor.root.position, "Someone is here", { lift: 1.85 });
+let walked = 0;   // how far along the route: 0 = away, IN_ROOM = in the room, AT_FAN = at the fan
+const home = { roomSensorId: null, present: false, state: "away", since: null, dwellSeconds: 300, demo: { running: false } };
+
+function walkVisitor(dt) {
+  const goal = !home.present ? 0 : errand ? AT_FAN : IN_ROOM, gap = goal - walked;
+  const moving = Math.abs(gap) > 0.01;
+  walked += Math.sign(gap) * Math.min(Math.abs(gap), dt * PACE);
+  const { root } = visitor;
+  const leg = Math.max(1, REACHED.findIndex((length) => walked <= length));
+  const from = ROUTE[leg - 1], to = ROUTE[leg];
+  root.position.lerpVectors(from, to, (walked - REACHED[leg - 1]) / (REACHED[leg] - REACHED[leg - 1]));
+  const atFan = errand && !moving;
+  const facing = atFan ? FAN_SIDE : !moving ? 0 : Math.atan2(to.x - from.x, to.z - from.z) + (gap < 0 ? Math.PI : 0);
+  const turn = Math.atan2(Math.sin(facing - root.rotation.y), Math.cos(facing - root.rotation.y));   // the short way round
+  root.rotation.y += turn * Math.min(1, dt * 10);
+  root.visible = walked > 0.02;
+  visitorLabel.hidden = walked < AT_DOOR;
+  visitorLabel.setTitle(!home.present ? "Leaving" : errand ? "Switching the fan off" : "Someone is here");
+  visitor.walk(moving ? walked * 4.2 : null);
+  if (!moving) visitor.reach(atFan);
+  house.setDoor(Math.max(0, 1 - Math.abs(walked - AT_DOOR + 0.3) / 1.6) ** 0.5);
 }
 
-function addZone(zMin, zMax, color, title) {
-  const depth = zMax - zMin;
-  const slab = new THREE.Mesh(new THREE.BoxGeometry(16, 0.05, depth),
-    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.12, depthWrite: false }));
-  slab.position.set(0, 0.03, (zMin + zMax) / 2);
-  const outline = new THREE.LineSegments(new THREE.EdgesGeometry(slab.geometry),
-    new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.55 }));
-  outline.position.copy(slab.position);
-  scene.add(slab, outline);
-  return { slab, outline, ...addLabel(new THREE.Vector3(-7.7, 0.1, zMax - 0.5), 0, "zone", title) };
-}
-addZone(5.2, 8.6, 0x4aa8ff, "People · signed in");
-addZone(-2.6, 4.6, 0x2dd4a0, "Hub · your server");
-const room = addZone(-7.4, -3.2, 0x7d8b99, "Living room · devices");
-
-// ---- occupancy: a person who walks in and out, and the room's state ------------------------------------------
-const ROOM_COLOR = { away: 0x7d8b99, arriving: 0xf5a524, home: 0x2dd4a0 };
-const INSIDE = new THREE.Vector3(6.6, 0, -5.3), OUTSIDE = new THREE.Vector3(11.5, 0, -5.3);
-const person = new THREE.Group();
-const skin = new THREE.MeshStandardMaterial({ color: 0xf2f5f7, roughness: 0.6 });
-const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 0.8, 6, 14), skin);
-body.position.y = 0.72;
-const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 18, 14), skin);
-head.position.y = 1.62;
-person.add(body, head);
-person.position.copy(OUTSIDE);
-person.visible = false;
-scene.add(person);
-const personLabel = addLabel(person.position, 2.05, "person", "Person");
-addLabel(new THREE.Vector3(8.0, 0.1, -5.3), 0, "zone", "Door");
-const occupancy = { roomSensorId: null, present: false, home: { state: "away", since: null, dwellSeconds: 300 }, demo: { running: false }, temperature: null };
-
-function homeText() {
-  const { state, since } = occupancy.home;
-  if (state === "away") return "Nobody home";
-  if (state === "home") return "Occupied · automation active";
-  const dwell = occupancy.demo.running && occupancy.demo.dwellSeconds ? occupancy.demo.dwellSeconds : occupancy.home.dwellSeconds;
-  const left = since ? Math.max(0, Math.ceil((Date.parse(since) + dwell * 1000 - Date.now()) / 1000)) : null;
-  return `Someone arrived · waiting ${left === null ? "" : left > 90 ? `${Math.ceil(left / 60)} min` : `${left} s`} to see if they stay`;
-}
-function paintOccupancy() {
-  const state = occupancy.home.state;
-  room.slab.material.color.setHex(ROOM_COLOR[state]);
-  room.outline.material.color.setHex(ROOM_COLOR[state]);
-  room.sub.textContent = homeText();
-  const t = occupancy.temperature;
-  $("#hud-temp").textContent = t == null ? "– °C" : `${t.toFixed(1)} °C`;
-  $("#hud-temp").className = t == null ? "" : t >= 29 ? "hot" : t <= 27 ? "cool" : "";
-  const fan = [...devices.values()].find((device) => device.kind === "fan");
-  $("#hud-fan").textContent = !fan ? "" : !fan.online ? "Fan offline" : fan.state.on ? `Fan speed ${fan.state.level}` : "Fan off";
-  $("#hud-home").textContent = homeText();
-  $("#hud-home").className = state;
-}
-
-const nodes = new Map();   // id -> { mesh, position, sub, material }
-function addNode(id, geometry, color, position, title, lift = 1.0, className = "") {
-  const material = new THREE.MeshStandardMaterial({ color, roughness: 0.45, metalness: 0.15 });
-  const mesh = new THREE.Mesh(geometry, material);
-  mesh.position.copy(position);
-  scene.add(mesh);
-  const { node, sub } = addLabel(position, lift, className, title);
-  nodes.set(id, { mesh, position, sub, material, labelNode: node });
-  return nodes.get(id);
-}
-addNode("client", new THREE.BoxGeometry(0.85, 1.5, 0.12), 0x4aa8ff, new THREE.Vector3(0, 0.95, 6.9), "You", 1.15);
-addNode("hub", new THREE.BoxGeometry(1.9, 1.0, 1.4), 0xdfe6ec, new THREE.Vector3(0, 0.7, 2.6), "Hub", 0.95);
-addNode("broker", new THREE.CylinderGeometry(0.95, 0.95, 0.6, 40), 0xdfe6ec, new THREE.Vector3(0, 0.5, -0.9), "Message broker", 0.8);
-const intruder = addNode("intruder", new THREE.OctahedronGeometry(0.6), COLOR.bad, new THREE.Vector3(6.2, 1.0, 2.4), "Intruder on your network", 1.0, "intruder");
-let intruderUntil = 0;
-
-const edges = [];   // { link, line }
-function addEdge(a, b, link) {
-  const geometry = new THREE.BufferGeometry().setFromPoints([nodes.get(a).position, nodes.get(b).position]);
-  const line = new THREE.Line(geometry, new THREE.LineDashedMaterial({ color: COLOR.unknown, dashSize: 0.32, gapSize: 0.2 }));
-  line.computeLineDistances();
-  scene.add(line);
-  edges.push({ link, line, a, b });
-}
-
-// ---- moving dots -----------------------------------------------------------------------------------------
-const dots = [];
-const pulses = [];
-const dotGeometry = new THREE.SphereGeometry(0.15, 14, 14);
-const ringGeometry = new THREE.RingGeometry(0.34, 0.42, 40);
-
-function pulse(position, color) {
-  const mesh = new THREE.Mesh(ringGeometry, new THREE.MeshBasicMaterial({ color, transparent: true, side: THREE.DoubleSide, depthTest: false }));
-  mesh.position.copy(position);
-  scene.add(mesh);
-  pulses.push({ mesh, age: 0 });
-}
-
-// Sends a dot along `path` (node ids). `stopAt` (0..1 of the whole path) makes it stop early with a ring.
-function travel(path, color, { stopAt = 1, ring = null, speed = 7, onDone = null } = {}) {
-  const points = path.map((id) => nodes.get(id)?.position).filter(Boolean);
-  if (points.length < 2 || dots.length >= MAX_DOTS) { onDone?.(); return; }
-  const lengths = points.slice(1).map((p, i) => p.distanceTo(points[i]));
-  const total = lengths.reduce((a, b) => a + b, 0);
-  const mesh = new THREE.Mesh(dotGeometry, new THREE.MeshBasicMaterial({ color }));
-  scene.add(mesh);
-  dots.push({ mesh, points, lengths, total, travelled: 0, limit: total * stopAt, speed, ring, onDone });
-}
-
-function placeDot(dot) {
-  let remaining = dot.travelled;
-  for (let i = 0; i < dot.lengths.length; i++) {
-    if (remaining <= dot.lengths[i] || i === dot.lengths.length - 1) {
-      const t = Math.min(remaining / dot.lengths[i], 1);
-      dot.mesh.position.lerpVectors(dot.points[i], dot.points[i + 1], t);
-      dot.mesh.position.y += Math.sin(Math.PI * t) * 0.45;   // a small arc reads better than a straight slide
-      return;
-    }
-    remaining -= dot.lengths[i];
+// In one demo the person switches the fan off themself. The hub says in advance when, so they can be at the fan by then.
+let errand = false, errandTimer = null;
+function planErrand({ running, elapsedSeconds, userOffAtSeconds }) {
+  const inSeconds = userOffAtSeconds - elapsedSeconds;
+  if (!running || userOffAtSeconds == null) { endErrand(0); return; }
+  if (inSeconds > 0 && inSeconds <= (AT_FAN - IN_ROOM) / PACE + 0.5 && !errand) {
+    errand = true;
+    endErrand(inSeconds + 5);   // in case the command never comes, for example because the fan is offline
   }
 }
+function endErrand(afterSeconds) {
+  clearTimeout(errandTimer);
+  errandTimer = setTimeout(() => { errand = false; }, afterSeconds * 1000);
+}
 
-// ---- devices ---------------------------------------------------------------------------------------------
-const devices = new Map();
+// ---- words: every state as a sentence -----------------------------------------------------------------------
+const byKind = (kind) => [...devices.values()].find((device) => device.kind === kind);
+const isLocked = (device) => device.online && device.state.mode === "fault_lockout";
+const statusOf = (device) => (isLocked(device) ? "fault" : !device.online ? "lost" : device.online && (device.kind === "sensor" || device.state.on) ? "on" : "off");
 function describe(device) {
   const s = device.state;
-  if (!device.online) return "Offline";
-  if (s.mode === "fault_lockout") return `Fault lockout · ${FAULT_TEXT[s.fault] || "fault"}`;
-  if (device.kind === "sensor") return `${s.temperatureC?.toFixed(1) ?? "–"} °C · ${s.level > 0 ? "someone present" : "nobody"}`;
+  if (!device.online) return "Not connected";
+  if (isLocked(device)) return `Stopped for safety: ${FAULT_TEXT[s.fault] || "fault"}`;
+  if (device.kind === "sensor") return `${s.temperatureC?.toFixed(1) ?? "–"} °C · ${s.level > 0 ? "sees someone" : "sees nobody"}`;
   if (!s.on) return "Off";
   return device.kind === "fan" ? `Speed ${s.level} · ${s.powerW.toFixed(1)} W` : `On · ${s.powerW.toFixed(1)} W`;
 }
+function waitingTime() {
+  const dwell = (home.demo.running && home.demo.dwellSeconds) || home.dwellSeconds;
+  const left = home.since ? Math.max(0, Math.ceil((Date.parse(home.since) + dwell * 1000 - Date.now()) / 1000)) : null;
+  return left === null ? "a while" : left > 90 ? `${Math.ceil(left / 60)} minutes` : `${left} s`;
+}
+let overrides = {};   // device id -> "suspended" (switched off by hand) | "engaged" (switched on by hand)
+function story() {
+  const sensor = devices.get(home.roomSensorId), fan = byKind("fan"), t = sensor?.state.temperatureC;
+  const fanOn = fan?.online && fan.state.on;
+  if (!sensor?.online) return "The room sensor is not answering, so the hub cannot tell whether the fan is needed.";
+  if (fan && !fan.online) return "The fan is not answering. The hub will notice as soon as it is back.";
+  if (fan && isLocked(fan)) return `The fan stopped itself for safety (${FAULT_TEXT[fan.state.fault] || "fault"}).`;
+  if (home.state === "away") return fanOn ? "Nobody is home, but the fan is still running." : "Nobody is home and the fan is off.";
+  if (home.state === "arriving" && !home.present) return "Someone came in and left again. The hub waits a moment before it counts the home as empty.";
+  if (home.state === "arriving") return `Someone arrived. If they are still here in ${waitingTime()}, the hub starts looking after the fan.`;
+  if (fanOn) return t >= HOT_C ? `Someone is home and it is hot, so the fan runs at speed ${fan.state.level}.` : `Someone is home. The fan runs at speed ${fan.state.level}.`;
+  if (overrides[fan?.id] === "suspended") return "The fan was switched off by hand, so the hub leaves it alone until everyone has left.";
+  return t >= HOT_C ? "Someone is home and it is hot, but the fan is off." : "Someone is home and the fan is off.";
+}
+const setText = (node, text) => { if (node.textContent !== text) node.textContent = text; };   // a screen reader repeats every change
+function paintHome() {
+  house.setHome(HOME_COLOR[home.state]);
+  const t = devices.get(home.roomSensorId)?.state.temperatureC;
+  setText($("#now-temp"), t == null ? "– °C" : `${t.toFixed(1)} °C`);
+  $("#now-temp").className = t == null ? "" : t >= HOT_C ? "hot" : t <= COOL_C ? "cool" : "";
+  setText($("#now-home"), { away: "Nobody home", arriving: "Someone arrived", home: "Someone is home" }[home.state]);
+  $("#now-home").className = `pill ${home.state}`;
+  setText($("#now-story"), story());
+}
+
+// ---- devices ------------------------------------------------------------------------------------------------
 function paintDevice(device) {
-  const node = nodes.get(device.id);
-  if (!node) return;
-  const s = device.state;
-  const color = !device.online ? 0x3a4654 : s.mode === "fault_lockout" ? COLOR.bad
-    : device.kind === "sensor" || s.on ? 0x2dd4a0 : 0x6b7c8d;
-  node.material.color.setHex(color);
-  node.material.emissive.setHex(s.mode === "fault_lockout" && device.online ? 0x661111 : 0x000000);
-  node.sub.textContent = describe(device);
-  if (device.id === occupancy.roomSensorId) {
-    occupancy.present = device.online && s.level > 0;
-    occupancy.temperature = s.temperatureC ?? null;
-  }
-  paintOccupancy();
+  const { label, model, row } = things.get(device.id);
+  const text = describe(device), status = statusOf(device);
+  model.update(device);
+  label.set(text, status);
+  setText(row.lastChild, text);
+  row.className = `stat ${device.kind === "sensor" && status === "on" ? "" : status}`;
+  if (device.id === home.roomSensorId) home.present = device.online && device.state.level > 0;
+  if (selected === device.id) paintCard();
+  paintHome();
 }
 function buildDevices(list) {
-  const shapes = { fan: () => new THREE.TorusGeometry(0.5, 0.17, 14, 5), light: () => new THREE.SphereGeometry(0.55, 24, 18),
-                   sensor: () => new THREE.ConeGeometry(0.5, 1.0, 5), smart_plug: () => new THREE.BoxGeometry(0.9, 0.9, 0.9) };
-  list.forEach((device, index) => {
+  const seen = {};
+  for (const device of list) {
+    const index = seen[device.kind] ?? 0;
+    seen[device.kind] = index + 1;
+    const model = buildDevice(stage.scene, device.kind, index);
     devices.set(device.id, device);
-    const x = (index - (list.length - 1) / 2) * 2.7;
-    addNode(device.id, shapes[device.kind](), 0x6b7c8d, new THREE.Vector3(x, 0.8, -5.3), device.name, 0.95);
-    if (device.kind === "fan") nodes.get(device.id).mesh.rotation.x = Math.PI / 2;
-    addEdge("broker", device.id, "broker-devices");
-    paintDevice(device);
-  });
+    place(device.id, device.name, { ...model, model });
+    connectThings("broker", device.id, 0.8);
+    links.push({ a: "broker", b: device.id, link: "broker-devices" });
+    const row = el("button", { class: "stat", type: "button", onclick: () => select(device.id) }, el("b", { text: device.name }), el("span", {}));
+    things.get(device.id).row = row;
+    $("#readout").append(el("li", {}, row));
+  }
+  for (const device of list) paintDevice(device);
 }
 
-// ---- side panel ------------------------------------------------------------------------------------------
-let me = null;
-let updateDemo = () => {};
+// ---- the card: what is this thing? ----------------------------------------------------------------------------
+let selected = null;
+let posture = null;
+const ABOUT = {
+  fan: `Cools the living room. When someone is home for a while and it reaches ${HOT_C} °C, the hub starts it; when nobody is home, the hub switches it off.`,
+  light: "A desk light you switch yourself from the dashboard. No automation touches it.",
+  smart_plug: "Switches whatever is plugged into it, here a coffee machine, and measures how much power it uses.",
+  hub: "The brain of the home. It runs on your own computer, checks who you are, decides what the fan should do, and remembers what happened.",
+  broker: "The post office. Every message between the hub and the devices goes through it, and it checks who may send what.",
+  client: "This is you, using HomePulse in a browser or on a phone.",
+  intruder: "Not a real person. It stands for anybody who is on your Wi-Fi but has not signed in. Run the attack drill on the Security tab to see how far they get.",
+};
+function about(device) {
+  if (device.kind !== "sensor") return ABOUT[device.kind];
+  return "Measures the temperature and notices whether someone is in the room. "
+    + (device.id === home.roomSensorId ? "The hub is reading this one right now." : "It is the spare: the hub reads it when the main sensor stops answering.");
+}
+function paintCard() {
+  const card = $("#card"), device = devices.get(selected);
+  card.hidden = !selected;
+  if (!selected) return;
+  const title = device?.name ?? { hub: "Hub", broker: "Broker", client: "You", intruder: "Stranger on your Wi-Fi" }[selected];
+  const state = !device ? null : device.kind === "sensor" && device.online && device.state.humidityPct != null
+    ? `${describe(device)} · humidity ${Math.round(device.state.humidityPct)} %` : describe(device);
+  card.replaceChildren(...[
+    el("header", {}, el("h2", { text: title }), el("button", { class: "close", type: "button", "aria-label": "Close", text: "×", onclick: () => select(null) })),
+    el("p", { text: device ? about(device) : ABOUT[selected] }),
+    state && el("p", {}, el("b", { text: `Now: ${state}` })),
+    device && device.kind !== "sensor" && el("a", { href: "./", text: "Control it on the dashboard" }),
+  ].filter(Boolean));
+}
+function select(id) {
+  if (things.has(selected)) things.get(selected).label.node.classList.remove("selected");
+  selected = id;
+  if (id) things.get(id).label.node.classList.add("selected");
+  paintCard();
+}
+
+// ---- messages -------------------------------------------------------------------------------------------------
+const feed = [];
+function note(kind, text) {
+  feed.unshift({ kind, text, at: new Date().toISOString() });
+  feed.length = Math.min(feed.length, 8);
+  renderFeed();
+}
+function renderFeed() {
+  $("#messages").replaceChildren(...(feed.length
+    ? feed.map((item) => el("li", {}, el("i", { class: `letter ${item.kind}` }), el("span", { text: item.text }), el("small", { text: timeOf(item.at) })))
+    : [el("li", { class: "muted", text: "No commands yet. Switch something on from the dashboard, or start a demo on the Home tab." })]));
+}
+const wish = (command, level) => (command === "setLevel" ? `speed ${level}` : `switch ${command}`);
+const nameOf = (id) => devices.get(id)?.name ?? id;
+// The answer arrives within milliseconds, long before the letter with the command has been drawn on its way:
+// it waits for that letter, otherwise the two would cross in mid-air and the order would be lost.
+const underway = new Map();   // command id -> { trip, origin }
+const DEMO_USER = / \(demo\)$/;   // how the hub marks what the person in a demo does
+
+function onCommand(command) {
+  const byUser = command.actor === "user", byVisitor = byUser && DEMO_USER.test(command.requested_by);
+  if (byVisitor) endErrand(1.5);
+  note("command", `${byVisitor ? "Person at home" : byUser ? command.requested_by || "Someone" : "Hub"} → ${nameOf(command.device_id)}: ${wish(command.command, command.level)}`);
+  const origin = byVisitor ? ["visitor"] : byUser ? ["client"] : [];
+  const trip = stage.send([...origin, "hub", "broker", command.device_id], COLOR.command);
+  underway.set(command.id, { trip, origin });
+  trip.then(() => setTimeout(() => underway.delete(command.id), 30_000));
+}
+async function onAnswer({ commandId, deviceId, status, actor, reason }) {
+  const { trip, origin = actor === "user" ? ["client"] : [] } = underway.get(commandId) ?? {};
+  await trip;
+  underway.delete(commandId);
+  const { port } = things.get(deviceId) ?? {};
+  if (status === "acknowledged") {
+    note("ack", `${nameOf(deviceId)}: done`);
+    stage.flash(port, "Done", COLOR.ack, "good");
+    stage.send([deviceId, "broker", "hub", ...origin], COLOR.ack);
+  } else if (status === "rejected") {
+    note("bad", `${nameOf(deviceId)} refused${reason ? `: ${reason}` : ""}`);
+    stage.flash(port, "Refused", COLOR.bad, "bad");
+    stage.send([deviceId, "broker", "hub", ...origin], COLOR.bad);
+  } else {   // cancelled or expired: the hub gave up waiting, nothing came back from the device
+    note("bad", `${nameOf(deviceId)} did not answer in time; the hub cancelled the command`);
+    stage.flash(things.get("hub").port, "No answer", COLOR.bad, "bad");
+  }
+}
+
+// ---- security: links --------------------------------------------------------------------------------------------
 const LINK_TITLE = { "client-hub": "You ↔ Hub", "hub-broker": "Hub ↔ Broker", "broker-devices": "Broker ↔ Devices" };
-
-function renderLinks(posture) {
-  $("#links").replaceChildren(...posture.links.map((link) => el("li", { onclick: () => highlight(link.id) },
-    el("div", { class: "link-head" }, el("span", { text: LINK_TITLE[link.id] }),
-      el("span", { class: `badge ${link.status}`, text: STATUS_TEXT[link.status] })),
-    el("small", { text: `${link.protocol} · ${link.encrypted ? "encrypted" : "not encrypted"}` }),
-    el("small", { text: `Identity: ${link.identity}` }),
-    el("span", { text: link.note }))));
-  for (const edge of edges) {
-    const link = posture.links.find((candidate) => candidate.id === edge.link);
-    edge.line.material.color.setHex(COLOR[link.status]);
-    edge.line.material.gapSize = link.encrypted ? 0 : 0.2;   // solid line = encrypted, dashed = readable on the wire
+let drawn = [];
+function paintLinks() {
+  for (const item of drawn) item.remove();
+  drawn = [];
+  if (!posture) return;
+  const named = new Set();
+  for (const { a, b, link: id } of links) {
+    if (view === "home" && a === "client") continue;   // "you" only stand outside in the other two views
+    const link = posture.links.find((candidate) => candidate.id === id);
+    const line = stage.drawLink(a, b, view === "security" ? COLOR[link.status] : COLOR.unknown, link.encrypted, view === "home" ? 0.45 : 1);
+    drawn.push(line);
+    if (view !== "security" || named.has(id)) continue;
+    named.add(id);
+    drawn.push(stage.addLabel(line.middle, link.status === "open" ? "Open to strangers" : link.encrypted ? "Encrypted" : "Not encrypted", { className: link.status }));
   }
 }
-async function loadPosture() { renderLinks(await api("/api/security/posture")); }
-
+async function loadPosture() {
+  posture = await api("/api/security/posture");
+  $("#links").replaceChildren(...posture.links.map((link) => el("li", { onclick: () => highlight(link.id) },
+    el("div", { class: "link-head" }, el("span", { text: LINK_TITLE[link.id] }), el("span", { class: `badge ${link.status}`, text: STATUS_TEXT[link.status] })),
+    el("span", { text: link.note }),
+    el("small", { text: `${link.protocol} · ${link.encrypted ? "encrypted" : "not encrypted"}` }),
+    el("small", { text: `Identity: ${link.identity}` }))));
+  paintLinks();
+}
 function highlight(linkId) {
-  for (const edge of edges.filter((candidate) => candidate.link === linkId)) {
-    travel([edge.a, edge.b], COLOR.highlight, { speed: 9 });
-    travel([edge.b, edge.a], COLOR.highlight, { speed: 9 });
-  }
+  for (const { a, b } of links.filter(({ link }) => link === linkId)) { stage.send([a, b], COLOR.highlight); stage.send([b, a], COLOR.highlight); }
 }
 
 const securityLog = [];
@@ -231,7 +305,7 @@ function renderSecurityLog() {
   $("#sec-events").replaceChildren(...(items.length ? items : [el("li", { class: "muted", text: "No security events yet." })]));
 }
 
-// ---- attack drill ----------------------------------------------------------------------------------------
+// ---- security: attack drill ----------------------------------------------------------------------------------------
 async function restProbe(path, body, goneIsBlocked = false) {
   try {
     await api(path, { method: "POST", body, anonymous: true });
@@ -252,7 +326,6 @@ async function serverProbe(path) {
     return { outcome: "unreachable", detail: error.message };
   }
 }
-const fanId = () => [...devices.values()].find((device) => device.kind === "fan")?.id;
 const DRILLS = [
   { title: "Send a command without signing in", path: () => ["intruder", "hub"],
     run: () => restProbe("/api/devices/drill-probe/commands", { command: "on" }) },
@@ -260,55 +333,69 @@ const DRILLS = [
     run: () => restProbe("/api/commands/cmd-drill-probe/acknowledge", { accepted: true, state: { on: true } }, true) },
   { title: "Put a command on the broker, skipping the hub", path: () => ["intruder", "broker"],
     run: () => serverProbe("/api/security/drills/mqtt-anonymous") },
-  { title: "Ask the fan for an impossible speed, skipping the hub", path: () => ["intruder", "broker", fanId()],
+  { title: "Ask the fan for an impossible speed, skipping the hub", path: () => ["intruder", "broker", byKind("fan")?.id],
     run: () => serverProbe("/api/security/drills/setpoint-tamper"),
     lesson: "This is how supermarket freezers were set to 50 °C: a value no operator would choose, sent to a controller that obeyed." },
 ];
 const FIX = "Fix: give the broker TLS, one certificate per device and topic ACLs (guide step D).";
+const slow = { speed: 2.6, size: 0.5 };
 
-function animateAttack(path, outcome) {
-  return new Promise((resolve) => {
-    const stops = path.length - 1;
-    if (outcome === "blocked" || outcome === "skipped" || outcome === "unreachable") {
-      // Stopped at the first node it reaches: the dot halts just short of it and a green ring marks the refusal.
-      travel(path.slice(0, 2), COLOR.bad, { stopAt: 0.86, ring: outcome === "blocked" ? COLOR.ack : COLOR.unknown, speed: 5, onDone: resolve });
-    } else if (outcome === "refused_by_device") {
-      travel(path, COLOR.bad, { stopAt: 1 - 0.1 / stops, ring: COLOR.weak, speed: 5, onDone: resolve });
-    } else {
-      travel(path, COLOR.bad, { ring: COLOR.bad, speed: 5, onDone: resolve });
-    }
-  });
-}
-
-async function runDrill() {
-  const button = $("#drill");
-  button.disabled = true;
-  intruderUntil = Infinity;
-  const list = $("#drill-results");
-  list.replaceChildren();
-  for (const drill of DRILLS) {
-    const badge = el("span", { class: "badge", text: "Trying…" });
-    const detail = el("small", {});
-    const item = el("li", { class: "running" }, el("div", { class: "link-head" }, el("span", { text: drill.title }), badge), detail);
-    list.append(item);
-    const result = await drill.run();
-    await animateAttack(drill.path(), result.outcome);
-    badge.className = `badge ${result.outcome}`;
-    badge.textContent = OUTCOME_TEXT[result.outcome] || result.outcome;
-    detail.textContent = result.detail;
-    if (["open", "accepted", "refused_by_device"].includes(result.outcome)) {
-      if (drill.lesson) item.append(el("small", { text: drill.lesson }));
-      if (result.outcome === "refused_by_device") item.append(el("small", { text: "The device's own range check held. It is the last line of defence, and here it was the only one." }));
-      if (drill.path()[1] === "broker") item.append(el("span", { class: "fix", text: FIX }));
-    }
-    item.classList.remove("running");
+async function animateAttack(path, outcome) {
+  const text = OUTCOME_TEXT[outcome] || outcome;
+  if (["blocked", "skipped", "unreachable"].includes(outcome)) {
+    // Stopped at the first door it knocks on: the letter halts just short of it.
+    const at = await stage.send(path.slice(0, 2), COLOR.bad, { ...slow, stopAt: 0.88 });
+    stage.flash(at, text, outcome === "blocked" ? COLOR.ack : COLOR.unknown, outcome === "blocked" ? "good" : "");
+  } else {
+    const refused = outcome === "refused_by_device";
+    const at = await stage.send(path, COLOR.bad, { ...slow, stopAt: refused ? 0.95 : 1 });
+    stage.flash(at, text, refused ? COLOR.weak : COLOR.bad, refused ? "" : "bad");
   }
-  await loadPosture().catch(() => {});
-  intruderUntil = performance.now() + 4000;
-  button.disabled = false;
+}
+async function runDrill() {
+  const button = $("#drill"), list = $("#drill-results");
+  button.disabled = true;
+  strangerUntil = Infinity;
+  list.replaceChildren();
+  try {
+    for (const drill of DRILLS) {
+      const badge = el("span", { class: "badge", text: "Trying…" });
+      const detail = el("small", {});
+      const item = el("li", { class: "running" }, el("div", { class: "link-head" }, el("span", { text: drill.title }), badge), detail);
+      list.append(item);
+      const result = await drill.run();
+      await animateAttack(drill.path(), result.outcome);
+      badge.className = `badge ${result.outcome}`;
+      badge.textContent = OUTCOME_TEXT[result.outcome] || result.outcome;
+      detail.textContent = result.detail;
+      if (["open", "accepted", "refused_by_device"].includes(result.outcome)) {
+        if (drill.lesson) item.append(el("small", { text: drill.lesson }));
+        if (result.outcome === "refused_by_device") item.append(el("small", { text: "The device's own range check held. It is the last line of defence, and here it was the only one." }));
+        if (drill.path()[1] === "broker") item.append(el("span", { class: "fix", text: FIX }));
+      }
+      item.classList.remove("running");
+    }
+    await loadPosture().catch(() => {});
+  } finally {
+    strangerUntil = performance.now() + 4000;
+    button.disabled = false;
+  }
 }
 
-// ---- realtime --------------------------------------------------------------------------------------------
+// ---- realtime -------------------------------------------------------------------------------------------------------
+let updateDemo = () => {};
+let playerTimer;
+function paintPlayer({ running, title, note, elapsedSeconds, durationSeconds }) {
+  document.body.classList.toggle("playing", running);
+  clearTimeout(playerTimer);
+  if (running) $("#player").hidden = false;
+  else playerTimer = setTimeout(() => { $("#player").hidden = true; }, 5000);   // long enough to read how it ended
+  setText($("#player-title"), `Demo: ${title}`);
+  setText($("#player-note"), note);
+  setText($("#player-left"), running ? `${Math.max(0, Math.ceil(durationSeconds - elapsedSeconds))} s left` : "Finished");
+  $("#player-bar").style.width = `${running ? (100 * elapsedSeconds) / durationSeconds : 100}%`;
+  $("#player-stop").hidden = !running;
+}
 function onMessage(message) {
   const device = message.deviceId && devices.get(message.deviceId);
   switch (message.type) {
@@ -316,7 +403,8 @@ function onMessage(message) {
       if (!device) return;
       Object.assign(device, { state: message.state, online: true });
       paintDevice(device);
-      travel([device.id, "broker", "hub"], COLOR.telemetry);
+      // Not during an attack drill: there the one hostile letter must stand out.
+      if ($("#reports").checked && !$("#drill").disabled) stage.send([device.id, "broker", "hub"], COLOR.telemetry, { size: 0.3 });
       break;
     case "device_state":
       if (device) { device.state = message.state; paintDevice(device); }
@@ -325,142 +413,89 @@ function onMessage(message) {
       if (device) { device.online = message.online; paintDevice(device); }
       break;
     case "home":
-      Object.assign(occupancy.home, { state: message.state, since: message.since });
-      paintOccupancy();
+      Object.assign(home, { state: message.state, since: message.since });
+      paintHome();
       break;
     case "demo":
-      occupancy.demo = message;
+      home.demo = message;
       updateDemo(message);
-      paintOccupancy();
+      paintPlayer(message);
+      planErrand(message);
+      paintHome();
       break;
-    case "command": {
-      const c = message.command;
-      travel(c.actor === "user" ? ["client", "hub", "broker", c.device_id] : ["hub", "broker", c.device_id], COLOR.command);
+    case "automation_override":
+      overrides[message.deviceId] = message.mode;
+      paintHome();
       break;
-    }
-    case "command_status": {
-      const accepted = message.status === "acknowledged";
-      const back = [message.deviceId, "broker", "hub"];
-      travel(message.actor === "user" ? [...back, "client"] : back, accepted ? COLOR.ack : COLOR.bad,
-             { ring: accepted ? null : COLOR.bad });
-      break;
-    }
-    case "event": {
-      const event = message.event;
-      if (event.type === "device_offline" && devices.has(event.device_id)) {
-        devices.get(event.device_id).online = false;
-        paintDevice(devices.get(event.device_id));
-      }
-      if (event.type === "sensing_source_changed" && devices.get(event.details.to)?.kind === "sensor") {
-        occupancy.roomSensorId = event.details.to;
-        paintDevice(devices.get(event.details.to));
-      }
-      if (!event.type.startsWith("security_")) return;
-      securityLog.unshift(event);
-      renderSecurityLog();
-      if (event.type === "security_login_failed") {
-        intruderUntil = Math.max(intruderUntil, performance.now() + 4000);
-        travel(["intruder", "hub"], COLOR.bad, { stopAt: 0.86, ring: COLOR.ack, speed: 5 });
-      }
-      break;
-    }
+    case "command": onCommand(message.command); break;
+    case "command_status": onAnswer(message); break;
+    case "event": onEvent(message.event); break;
+  }
+}
+function onEvent(event) {
+  if (event.type === "device_offline" && devices.has(event.device_id)) {
+    devices.get(event.device_id).online = false;
+    paintDevice(devices.get(event.device_id));
+  }
+  if (event.type === "sensing_source_changed" && devices.get(event.details.to)?.kind === "sensor") {
+    home.roomSensorId = event.details.to;
+    paintDevice(devices.get(event.details.to));
+  }
+  if (!event.type.startsWith("security_")) return;
+  securityLog.unshift(event);
+  renderSecurityLog();
+  if (event.type === "security_login_failed") {
+    strangerUntil = Math.max(strangerUntil, performance.now() + 5000);
+    stage.send(["intruder", "hub"], COLOR.bad, { ...slow, stopAt: 0.88 }).then((at) => stage.flash(at, "Wrong password", COLOR.ack, "good"));
   }
 }
 
-// ---- frame loop ------------------------------------------------------------------------------------------
-const clock = new THREE.Clock();
-const projected = new THREE.Vector3();
-
-function resize() {
-  const { clientWidth: width, clientHeight: height } = canvas.parentElement;
-  if (canvas.width !== Math.floor(width * renderer.getPixelRatio()) || canvas.height !== Math.floor(height * renderer.getPixelRatio())) {
-    renderer.setSize(width, height, false);
-    camera.aspect = width / height;
-    camera.updateProjectionMatrix();
+// ---- start ------------------------------------------------------------------------------------------------------------
+function takeOverview(overview) {
+  Object.assign(home, overview.home, { roomSensorId: overview.roomSensorId });
+  overrides = overview.automationOverrides;
+  if (!devices.size) {
+    buildDevices(overview.devices);
+    if (home.present) walked = IN_ROOM;   // already inside when the page opens
+    return;
   }
-  return { width, height };
+  for (const fresh of overview.devices) {
+    if (devices.has(fresh.id)) paintDevice(Object.assign(devices.get(fresh.id), fresh));
+  }
 }
-
-function frame() {
-  const dt = Math.min(clock.getDelta(), 0.1);
-  const { width, height } = resize();
-  controls.update();
-
-  for (const device of devices.values()) {
-    const node = nodes.get(device.id);
-    if (device.kind === "fan" && device.online && device.state.on) node.mesh.rotation.z += dt * (1.5 + device.state.level * 2);
-  }
-  // The person walks towards wherever the sensor says they are: inside when present, out through the door when not.
-  const goal = occupancy.present ? INSIDE : OUTSIDE;
-  const gap = goal.x - person.position.x;
-  if (Math.abs(gap) > 0.02) person.position.x += Math.sign(gap) * Math.min(Math.abs(gap), dt * 6);
-  person.visible = occupancy.present || Math.abs(gap) > 0.05;
-  personLabel.node.hidden = !person.visible;
-  if (occupancy.home.state === "arriving") paintOccupancy();   // keeps the countdown moving
-
-  intruder.mesh.visible = performance.now() < intruderUntil;
-  intruder.labelNode.hidden = !intruder.mesh.visible;
-  intruder.mesh.rotation.y += dt;
-
-  for (let i = dots.length - 1; i >= 0; i--) {
-    const dot = dots[i];
-    dot.travelled += dot.speed * dt;
-    if (dot.travelled >= dot.limit) {
-      dot.travelled = dot.limit;
-      placeDot(dot);
-      if (dot.ring !== null) pulse(dot.mesh.position, dot.ring);
-      scene.remove(dot.mesh);
-      dot.mesh.material.dispose();
-      dots.splice(i, 1);
-      dot.onDone?.();
-    } else placeDot(dot);
-  }
-  for (let i = pulses.length - 1; i >= 0; i--) {
-    const p = pulses[i];
-    p.age += dt;
-    p.mesh.quaternion.copy(camera.quaternion);
-    p.mesh.scale.setScalar(1 + p.age * 5);
-    p.mesh.material.opacity = Math.max(0, 1 - p.age / 0.9);
-    if (p.age > 0.9) { scene.remove(p.mesh); p.mesh.material.dispose(); pulses.splice(i, 1); }
-  }
-
-  renderer.render(scene, camera);
-
-  for (const item of tracked) {
-    projected.copy(item.position);
-    projected.y += item.lift;
-    projected.project(camera);
-    const visible = projected.z < 1;
-    item.node.style.opacity = visible ? "1" : "0";
-    if (visible) {
-      const x = (projected.x * 0.5 + 0.5) * width, y = (-projected.y * 0.5 + 0.5) * height;
-      const centred = item.node.classList.contains("zone") ? "" : " translate(-50%, -100%)";
-      item.node.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)${centred}`;
-    }
-  }
-  requestAnimationFrame(frame);
-}
-
-// ---- start -----------------------------------------------------------------------------------------------
 async function start() {
-  me = await ensureLogin();
+  const me = await ensureLogin();
   const overview = await api("/api/overview");
-  addEdge("client", "hub", "client-hub");
-  addEdge("hub", "broker", "hub-broker");
-  occupancy.home = overview.home;
-  occupancy.roomSensorId = overview.roomSensorId;
-  buildDevices(overview.devices);
+  takeOverview(overview);
+  things.get("client").label.set(`${me.username} · ${me.role}`);
   updateDemo = await mountDemo($("#demo"), me.permissions.includes("command.send"), me.permissions.includes("drill.run"));
-  nodes.get("client").sub.textContent = `${me.username} · ${me.role}`;
   securityLog.push(...overview.events.filter((event) => event.type.startsWith("security_")));
   renderSecurityLog();
+  renderFeed();
   await loadPosture();
-  $("#drill").onclick = () => runDrill().catch((error) => { toast(error.message, "error"); $("#drill").disabled = false; });
+  showView(location.hash.slice(1));
+  $("#player-stop").disabled = !me.permissions.includes("command.send");
+  $("#player-stop").onclick = () => api("/api/demo", { method: "DELETE" }).catch((error) => toast(error.message, "error"));
+  $("#drill").onclick = () => runDrill().catch((error) => toast(error.message, "error"));
+  let connectedBefore = false;
   connect(onMessage, (live) => {
     $("#live").textContent = live ? "Live" : "Reconnecting…";
     $("#live").className = `live ${live ? "on" : "off"}`;
+    server.setLive(live);
+    things.get("hub").label.set(live ? "" : "Not answering", live ? "" : "fault");
+    // Messages may have been missed while the connection was down.
+    if (live && connectedBefore) api("/api/overview").then(takeOverview).catch((error) => toast(error.message, "error"));
+    connectedBefore ||= live;
   });
-  requestAnimationFrame(frame);
+  setInterval(() => { if (home.state === "arriving") paintHome(); }, 1000);   // the countdown needs the clock, not a message
+  stage.run((dt, time) => {
+    walkVisitor(dt);
+    server.animate(time);
+    for (const { model } of things.values()) model?.animate(dt, time);
+    you.root.visible = view !== "home";
+    stranger.root.visible = view === "security" || performance.now() < strangerUntil;
+    things.get("intruder").label.hidden = !stranger.root.visible;
+  });
 }
 
 start().catch((error) => { if (error instanceof AuthError) location.reload(); else toast(error.message, "error"); });

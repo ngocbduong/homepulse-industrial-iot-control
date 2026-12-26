@@ -6,7 +6,7 @@ HomePulse is a local-first IoT device control system built with a Rust hub, C++1
 |---|---|---|
 | Dashboard | `http://localhost:8080/` | Monitor and control devices on desktop |
 | Mobile (PWA) | Same URL on mobile | Single-column layout with bottom navigation bar; installable to home screen |
-| 3D Security View | `http://localhost:8080/3d.html` | Read-only visualization of three trust zones, live message flows, and live attack drills |
+| 3D View | `http://localhost:8080/3d.html` | Your home as a small 3D house, read-only. Three views of it: **Home** (what each device is doing, in plain words), **Messages** (every command and report as a letter on its way) and **Security** (which links are encrypted, live attack drill) |
 
 - **Video Demo:** [YouTube Demo](https://youtu.be/q4Zxw7C2hjk)
 - **Architecture:** C4 model (Context, Container, Component, Code), sequence flows, and deployment diagrams in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The home runs entirely on the local network; the Kafka side is optional and nothing at home waits for it.
@@ -102,7 +102,7 @@ stateDiagram-v2
 
 ### Interactive Demo Scenarios
 
-Both the Dashboard and 3D Security View provide a **Demo** bar. Click a scenario to run it from the start, click again to replay, or click **Stop** to exit.
+Both the Dashboard and the 3D View (Home tab) provide a **Demo** bar. Click a scenario to run it from the start, click again to replay, or click **Stop** to exit.
 
 | Scenario | Duration | Expected Behavior |
 |---|---|---|
@@ -124,7 +124,7 @@ Notes on current sensing limitations:
 - Standard PIR motion sensors cannot detect a completely stationary person; sitting still for > 10 minutes triggers `away`. Adjust `AWAY_AFTER_S` or substitute an mmWave presence sensor if needed.
 - The default C++ simulator reports a fixed 29.2 °C with continuous presence; cooling and departure branches are verified via deterministic fake-clock tests in `hub/conformance/tests/test_automation.py`.
 
-## Live Attack Drill (3D View -> "Run attack drill")
+## Live Attack Drill (3D View -> Security -> "Run attack drill")
 
 Four **live** probes executed against the running stack. Measured outcomes in v0.4:
 
@@ -213,7 +213,7 @@ Raw telemetry is kept for 7 days (`REPORTS_KEPT_FOR` in `hub/crates/hub/src/serv
 
 - The ESP32 firmware answers a command in about 10 ms in Espressif's chip emulator (it was over 1 s; see [firmware/esp32/README.md](firmware/esp32/README.md)). The delay of real Wi-Fi has not been measured.
 - Kafka runs without TLS or accounts, on an isolated Compose network only (see *Cloud Side*).
-- Browser-to-hub HTTP is currently unencrypted on LAN (flagged as "Weak" in the 3D Security View; place behind Caddy/TLS for production).
+- Browser-to-hub HTTP is currently unencrypted on LAN (flagged as "Weak" in the 3D View, Security tab; place behind Caddy/TLS for production).
 - Development certificates lack revocation (CRL/OCSP) and production provisioning.
 - Web Push notifications (when the browser tab is closed) and native mobile client are planned for a future milestone.
 - ESP-IDF firmware builds cleanly for ESP32-C6/C3 from the same C++ core as the simulator and unit tests, and runs in the ESP32-C3 emulator on every push; it still awaits validation on real hardware.

@@ -343,6 +343,8 @@ impl Show {
             "durationSeconds": scenario.duration_s, "note": note, "temperatureC": two_decimals(temperature),
             "present": present, "fanLevel": fan_level, "timeScale": TIME_SCALE,
             "dwellSeconds": running.then(|| self.hub.live().timing.dwell_s),
+            // Announced ahead, so the 3D view can have the person walk to the fan before it goes off.
+            "userOffAtSeconds": scenario.user_off_at_s,
         });
         self.status.lock().unwrap_or_else(PoisonError::into_inner).clone_from(&status);
         self.hub.store.announce(status);
