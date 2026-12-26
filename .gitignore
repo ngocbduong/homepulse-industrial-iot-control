@@ -4,6 +4,7 @@ device-simulator/build/
 # Python runtime and test artefacts
 backend/data/
 backend/*.db
+backend/*.db-*
 __pycache__/
 *.pyc
 backend/.pytest_cache/

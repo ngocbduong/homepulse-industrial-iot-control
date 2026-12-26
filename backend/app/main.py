@@ -19,7 +19,8 @@ from .adapters.realtime import Broadcaster
 from .adapters.security import SecurityMonitor, hub_tls_files
 from .adapters.sqlite_store import Store
 from .application import automation, demo
-from .application.services import evaluate_automations, expire_commands, request_command, scan_offline_devices
+from .application.services import (evaluate_automations, expire_commands, purge_old_telemetry, request_command,
+                                   scan_offline_devices)
 from .domain import clock, errors, rules
 from .domain.models import CommandIn, Event, LoginIn, User, UserIn
 from .domain.policy import allows, permissions_of
@@ -27,6 +28,7 @@ from .domain.policy import allows, permissions_of
 DATABASE_PATH = os.getenv("HOMEPULSE_DB", "data/homepulse.db")
 OFFLINE_AFTER_S = 120
 OFFLINE_SCAN_EVERY_S = 15
+PURGE_EVERY_S = 3600
 
 store = Store(DATABASE_PATH)
 broadcaster = Broadcaster()
@@ -49,6 +51,17 @@ automation.reset_home(store)
 store.add_event(Event(type="hub_started", message="Hub started: the home is treated as empty until the sensor says otherwise"))
 
 
+async def _purge_watch() -> None:
+    while True:
+        try:
+            deleted = await asyncio.to_thread(purge_old_telemetry, store)
+            if deleted:
+                print(f"[homepulse] removed {deleted} old telemetry reports", flush=True)
+        except Exception as error:  # noqa: BLE001 - the next pass retries
+            print(f"[homepulse] telemetry clean-up failed: {error!r}", flush=True)
+        await asyncio.sleep(PURGE_EVERY_S)
+
+
 async def _offline_watch() -> None:
     tick = 0
     while True:
@@ -68,12 +81,14 @@ async def _offline_watch() -> None:
 async def lifespan(_: FastAPI):
     broadcaster.bind(asyncio.get_running_loop())
     mqtt.start()
-    watcher = asyncio.create_task(_offline_watch())
+    watchers = [asyncio.create_task(_offline_watch()), asyncio.create_task(_purge_watch())]
     yield
-    watcher.cancel()
+    for watcher in watchers:
+        watcher.cancel()
     mqtt.stop()
     demo_runner.stop()
     broadcaster.bind(None)
+    store.close()
 
 
 app = FastAPI(title="HomePulse IoT Control Hub", version="0.4.0", lifespan=lifespan)
@@ -303,6 +318,9 @@ async def realtime(websocket: WebSocket) -> None:
         return
     user = auth.user_from_cookie(store, websocket.cookies.get(auth.SESSION_COOKIE))
     if user is None or not allows(user.role, "state.read"):
+        # Accept first: closing during the handshake reaches a browser as a plain connection failure (1006), and the
+        # page would keep reconnecting instead of showing the login form.
+        await websocket.accept()
         await websocket.close(code=4401)
         return
     await websocket.accept()

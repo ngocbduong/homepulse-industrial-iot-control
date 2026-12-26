@@ -17,6 +17,7 @@ from .ports import Storage
 # still be heard, because the same report carries its fault lockout.
 PLAUSIBLE_TEMPERATURE_C = (-40.0, 150.0)
 RESTART_ALERT_COUNT = 3
+TELEMETRY_KEPT_FOR = timedelta(days=7)
 RESTART_ALERT_WINDOW = timedelta(minutes=10)
 
 
@@ -147,6 +148,11 @@ def expire_commands(store: Storage) -> list[CommandRecord]:
                               message=f"Command {command.command} cancelled: the device did not answer in time",
                               details={"commandId": command.id, "actor": command.actor}))
     return expired
+
+
+def purge_old_telemetry(store: Storage) -> int:
+    """Raw reports are for the live chart; what happened to the home is in the audit trail, which is kept."""
+    return store.delete_telemetry_before(int((clock.now() - TELEMETRY_KEPT_FOR).timestamp() * 1000))
 
 
 def scan_offline_devices(store: Storage, seconds: int = 120) -> list[str]:

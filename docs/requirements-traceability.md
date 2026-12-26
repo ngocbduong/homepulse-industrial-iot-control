@@ -29,6 +29,7 @@ Cột "Kiểm chứng": **U** = unit test tự động, **I** = đo trên hệ t
 | RES-05 | Không còn cảm biến hiện diện: trạng thái nhà đứng yên, quạt giữ nguyên | `automation._run` | U `test_resilience.py` |
 | RES-06 | Hub khởi động lại thì coi như nhà trống và cảm nhận lại | `main.py` lúc khởi động | U `test_resilience.py`; I dừng hub |
 | RES-07 | Hub và broker tự chạy lại sau sự cố | `restart: unless-stopped` | I "Hub crashes" |
+| RES-09 | Telemetry thô chỉ giữ 7 ngày, ổ đĩa không đầy dần | `services.purge_old_telemetry`, `main._purge_watch` | U `test_resilience.py` |
 | RES-08 | Thiết bị khởi động lại nhiều lần thì có báo động | `services._device_restarted` | U `test_resilience.py`; I "Fan keeps crashing" |
 
 ## Tự động hóa (AUT)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import atexit
 import importlib
 import json
 import os
@@ -83,7 +84,9 @@ def fresh_app():
     from app.domain import clock
 
     clock.reset()
+    main.store.close()   # Windows cannot delete the previous test's folder while its database is open
     importlib.reload(main)
+    atexit.register(main.store.close)
     main.app.state.temp_dir = temp_dir  # keep the directory alive as long as the app
     return main.app
 
@@ -319,8 +322,8 @@ def test_websocket_requires_a_session() -> None:
 
     with Hub(fresh_app()) as client:
         with pytest.raises(WebSocketDisconnect) as closed:
-            with client.websocket_connect("/ws"):
-                pass
+            with client.websocket_connect("/ws") as stream:   # accepted, so that a browser can read the code below
+                stream.receive_json()
         assert closed.value.code == 4401
 
 

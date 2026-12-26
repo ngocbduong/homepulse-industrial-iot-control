@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
-from app.application import automation
+from app.application import automation, services
 from app.domain import clock, rules
-from app.domain.models import COMMAND_TTL_S
+from app.domain.models import COMMAND_TTL_S, DeviceState
 from app.domain.rules import timing
 from test_api import GW, ack, fresh_client, telemetry
 from test_automation import FAN, SENSOR, Home
@@ -211,6 +212,7 @@ def test_hub_start_treats_the_home_as_empty() -> None:
     home = Home()
     home.settle_in(28.0)
     assert home.state() == "home"
+    main.store.close()
     importlib.reload(main)                                                  # same database, new hub process
     assert main.store.get_home()[0] == "away"
 
@@ -228,3 +230,28 @@ def test_only_the_device_a_command_was_sent_to_may_answer_it() -> None:
     assert plug["state"]["on"] is False                                       # nothing changed
     genuine = client.post(f"/api/commands/{command['id']}/acknowledge?device_id={PLUG}", json=body, headers=GW)
     assert genuine.status_code == 200                                         # the command was still pending
+
+
+# ---- storage that lasts --------------------------------------------------------------------------------------
+def test_old_telemetry_is_removed_in_batches_and_recent_telemetry_is_kept(monkeypatch) -> None:
+    client = fresh_client()
+    import app.main as main
+
+    monkeypatch.setattr(main.store, "PURGE_BATCH", 2)
+    for sequence in range(1, 6):
+        report(client, sequence, FAN, boot=1)
+    clock.advance(services.TELEMETRY_KEPT_FOR.total_seconds() - 3600)
+    assert services.purge_old_telemetry(main.store) == 0
+    clock.advance(7200)
+    main.store.update_telemetry(FAN, 6, int(clock.now().timestamp() * 1000), DeviceState(), 1)
+    assert services.purge_old_telemetry(main.store) == 5 + 3              # the three from fresh_client() as well
+    assert [r["sequence"] for r in client.get(f"/api/devices/{FAN}/telemetry").json()] == [6]
+    assert client.get("/api/events").json()                               # the audit trail is not touched
+
+
+def test_the_write_ahead_log_stays_in_use_between_calls() -> None:
+    fresh_client()
+    import app.main as main
+
+    main.store.list_devices()
+    assert Path(main.store.database_path + "-wal").exists()

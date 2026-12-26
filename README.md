@@ -122,7 +122,7 @@ docker compose run --rm acl-check     # 6 ACL tests with control checks
 
 ## Verification & Testing
 
-**Python Hub (117 Pytest tests**, including architecture boundary tests and broker-free MQTT adapter tests):
+**Python Hub (119 Pytest tests**, including architecture boundary tests and broker-free MQTT adapter tests):
 
 ```bash
 cd backend
@@ -146,6 +146,8 @@ Both the Dashboard and 3D View include a **Break it** fault-injection bar (requi
 | **Hub silent (> 15 min)** | Smart plug shuts down safely; fan and light hold current state | `homepulse/hub/heartbeat`; `HubSilent` event in `fsm.cpp` |
 | **Hub crash** | Container restarts within seconds; SQLite state and sessions persist; occupancy resets to `away` | `restart: unless-stopped`; persistent SQLite volume |
 | **Fan boot loop** | After 5 consecutive restarts failing within 30 s, fan locks itself out (`boot_loop`) and refuses power-on across reboots. Hub raises critical alert; `owner` must click "Clear fault" | `register_boot()` in C++ core |
+
+Raw telemetry is kept for 7 days (`TELEMETRY_KEPT_FOR` in `backend/app/application/services.py`) and cleaned up at start and every hour; the event log is kept. The database file does not shrink afterwards, its free space is reused. SQLite runs in WAL mode: stop the hub before copying the `.db` file by hand, or the part still in `.db-wal` will be missing.
 
 *Note:* The fault-injection topic (`--fault-injection on` in compose) is restricted by ACL to `hub` only and must be disabled on production hardware.
 

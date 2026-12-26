@@ -14,13 +14,25 @@ from ..domain.models import CommandRecord, Device, DeviceKind, DeviceState, Even
 
 
 class Store:
+    PURGE_BATCH = 10_000
+
     def __init__(self, database_path: str = "homepulse.db") -> None:
         self.database_path = database_path
         # Observer for realtime clients. The store stays unaware of WebSockets: it only reports "this changed".
         self.on_change: Callable[[dict[str, Any]], None] = lambda _message: None
         self.sensing_source: str | None = None   # which device automation last took its room reading from
         Path(database_path).parent.mkdir(parents=True, exist_ok=True)
+        # Write-ahead log: readers and the writer do not block each other. SQLite folds the log back into the file
+        # whenever the LAST connection closes, and every method here opens and closes its own; without this one,
+        # which stays open and is otherwise unused, that would happen on each call and be slower than no log at all.
+        self._keep_log_open = sqlite3.connect(database_path, check_same_thread=False)
+        self._keep_log_open.execute("PRAGMA journal_mode=WAL")
         self.initialize()
+        self._keep_log_open.execute("SELECT COUNT(*) FROM devices").fetchone()   # a connection joins the log on first use
+
+    def close(self) -> None:
+        """Folds the log into the database file. The store still works afterwards, only slower."""
+        self._keep_log_open.close()
 
     @contextmanager
     def connection(self) -> Iterator[sqlite3.Connection]:
@@ -128,6 +140,18 @@ class Store:
                         "lastSeen": last_seen, "state": json.loads(payload)})
         # boot_id 0 means "this device does not report boot numbers", so 0 -> n is not evidence of a restart.
         return before is not None and before["boot_id"] not in (0, boot_id)
+
+    def delete_telemetry_before(self, cutoff_ms: int) -> int:
+        """In small transactions, so that a first clean-up of months of data does not keep the devices waiting."""
+        deleted = 0
+        while True:
+            with self.connection() as conn:
+                batch = conn.execute(
+                    "DELETE FROM telemetry WHERE id IN (SELECT id FROM telemetry WHERE device_id IN (SELECT id FROM devices) "
+                    "AND timestamp_ms < ? LIMIT ?)", (cutoff_ms, self.PURGE_BATCH)).rowcount
+            deleted += batch
+            if batch < self.PURGE_BATCH:
+                return deleted
 
     def set_device_online(self, device_id: str, online: bool) -> bool:
         """Connection status reported by the broker. Returns True if it changed what the hub believed."""
