@@ -48,12 +48,20 @@ jobs:
   # sources the unit tests run. Proves it builds; nothing here runs on a board.
   firmware-esp32:
     runs-on: ubuntu-latest
-    container: espressif/idf:release-v5.3
+    # An exact version: a moving tag would change the firmware without a commit.
+    container:
+      image: espressif/idf:v5.5.7
+      options: --cap-add NET_ADMIN --device /dev/net/tun
     steps:
       - uses: actions/checkout@v4
       - name: Build all devices
         shell: bash
         run: . "$IDF_PATH/export.sh" && bash firmware/esp32/build.sh
+      - name: Run the firmware in the chip emulator and measure how fast it answers
+        shell: bash
+        run: |
+          apt-get update && apt-get install -y mosquitto openssl iproute2 dnsmasq-base python3-paho-mqtt
+          . "$IDF_PATH/export.sh" && bash firmware/esp32/emulator-test/run.sh
 
   hub:
     runs-on: ubuntu-latest

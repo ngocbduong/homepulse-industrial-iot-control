@@ -1,6 +1,7 @@
 # HomePulse firmware cho họ ESP32
 
-**Trạng thái: biên dịch được cho đúng chip của từng thiết bị. Chưa từng chạy trên board thật.**
+**Trạng thái: biên dịch được cho đúng chip của từng thiết bị, và chạy được trong trình giả lập chip của Espressif.
+Chưa từng chạy trên board thật.**
 
 Firmware này không phải một bản viết lại. Nó biên dịch **đúng các file** mà bộ mô phỏng và unit test dùng:
 
@@ -18,7 +19,7 @@ Chỉ `main/main.cpp` là riêng của chip. Nó không quyết định gì, ch�
 | Luồng mạng | Task riêng của esp-mqtt |
 | `Inbox` (mutex + condition variable) | Queue của FreeRTOS |
 | Luồng chính | Task `device`: chủ duy nhất của runtime, gọi `tick()` mỗi 100 ms |
-| `MosquittoOutbox` | `esp_mqtt_client_enqueue` (không chặn) |
+| `MosquittoOutbox` | Task `sender`: gửi ngay, và không bao giờ làm task `device` phải chờ mạng |
 | File lịch sử boot | 8 byte trong NVS |
 | `SimulatedRoom` | `ChipProbe`: SHT4x qua I2C, chân presence, nhiệt kế trong chip |
 | (không có gì để điều khiển) | Chân relay, hoặc PWM cho quạt |
@@ -60,8 +61,8 @@ quạt, thường cao hơn nhiệt độ phòng. Trên bộ mô phỏng không c
 Cần Docker. Không cần cài ESP-IDF lên máy.
 
 ```
-docker run --rm -v "${PWD}:/project" -w /project/firmware/esp32 espressif/idf:release-v5.3 bash build.sh
-docker run --rm -v "${PWD}:/project" -w /project/firmware/esp32 espressif/idf:release-v5.3 bash build.sh plug-demo-01
+docker run --rm -v "${PWD}:/project" -w /project/firmware/esp32 espressif/idf:v5.5.7 bash build.sh
+docker run --rm -v "${PWD}:/project" -w /project/firmware/esp32 espressif/idf:v5.5.7 bash build.sh plug-demo-01
 ```
 
 Chạy từ thư mục gốc của repo (firmware cần cả `device-simulator/`). Lần đầu `build.sh` tạo chứng chỉ **giả** trong
@@ -72,24 +73,58 @@ File `sdkconfig` sinh ra chứa mật khẩu Wi-Fi và không được commit.
 
 ## Kết quả build
 
-Đo ngày 13/11/2026 trong image `espressif/idf:release-v5.3` (GCC 13.2), cờ `-Wall -Wextra -Werror` cho mã của
+Đo ngày 26/12/2026 với ESP-IDF v5.5.7 (GCC 14.4), cờ `-Wall -Wextra -Werror` cho mã của
 HomePulse, chứng chỉ giả:
 
 | Thiết bị | Chip | Ảnh firmware | Phân vùng ứng dụng còn trống |
 |---|---|---|---|
-| `fan-livingroom-01` | ESP32-C6 | 1 202 481 byte | 22 % |
-| `light-desk-01` | ESP32-C3 | 1 132 500 byte | 26 % |
-| `plug-demo-01` | ESP32-C3 | 1 132 500 byte | 26 % |
-| `sensor-livingroom-01` | ESP32-C6 | 1 214 893 byte | 21 % |
-| `sensor-livingroom-02` | ESP32-C6 | 1 214 893 byte | 21 % |
+| `fan-livingroom-01` | ESP32-C6 | 1 237 584 byte | 19 % |
+| `light-desk-01` | ESP32-C3 | 1 165 088 byte | 24 % |
+| `plug-demo-01` | ESP32-C3 | 1 165 088 byte | 24 % |
+| `sensor-livingroom-01` | ESP32-C6 | 1 250 816 byte | 19 % |
+| `sensor-livingroom-02` | ESP32-C6 | 1 250 816 byte | 19 % |
 
 Gần như toàn bộ 1,1–1,2 MB là Wi-Fi, TLS và thư viện chuẩn; phần lõi của HomePulse khoảng 1 KB. Các số này cho
 biết firmware **vừa** flash 4 MB. Chúng không cho biết RAM lúc chạy: phải đo trên board.
 
+## Thời gian trả lời lệnh
+
+Bốn chỗ chờ đã được loại bỏ. Cả bốn đều nằm trong giá trị mặc định của thư viện, không phải trong mã của HomePulse:
+
+| Chỗ chờ | Tốn bao lâu | Cách xử lý trong `main.cpp` |
+|---|---|---|
+| `esp_mqtt_client_enqueue` chỉ gửi khi task của esp-mqtt thức dậy | tới 1000 ms | Task `sender` gọi `esp_mqtt_client_publish` |
+| TCP giữ gói nhỏ lại tới khi gói trước được xác nhận | khoảng 40 ms | `TCP_NODELAY`, đặt lại sau mỗi lần kết nối |
+| Lần kết nối đầu luôn xảy ra trước khi có địa chỉ IP, rồi nghỉ 10 s | 10 s mỗi lần có điện | Nghỉ 1 s, như bộ mô phỏng |
+| Wi-Fi ngủ giữa các beacon; lệnh nằm chờ ở router | tùy router; **chưa đo** | `WIFI_PS_NONE`: các thiết bị này đều cắm điện |
+
+Đo trong trình giả lập ESP32-C3, 40 lệnh mỗi lần, từ lúc gửi lệnh tới lúc nhận ACK:
+
+| Firmware | Trung vị | Chậm nhất |
+|---|---|---|
+| Trước khi sửa | 1017 ms | 1030 ms |
+| Chỉ có task `sender` | 47,7 ms | 59,5 ms |
+| Đầy đủ | 9,9 ms | 26,4 ms |
+
+`emulator-test/run.sh` chạy lại phép đo này trong CI và báo lỗi nếu trung vị vượt 35 ms. Nó dùng Mosquitto thật với cấu
+hình và ACL của dự án, và khởi động lại broker giữa chừng.
+
+```
+docker run --rm --cap-add NET_ADMIN --device /dev/net/tun -v "${PWD}:/project" -w /project espressif/idf:v5.5.7 bash -c \
+  "apt-get update && apt-get install -y mosquitto iproute2 dnsmasq-base python3-paho-mqtt && bash firmware/esp32/emulator-test/run.sh"
+```
+
+Trình giả lập chạy đúng phần mềm của chip (FreeRTOS, lwIP, mbedTLS, esp-mqtt) nhưng không có sóng và không đúng tốc độ
+từng xung nhịp. Nó chứng minh phần mềm **không chờ vô ích**; nó không cho biết board thật trên Wi-Fi thật nhanh bao nhiêu.
+
+**Phiên bản được ghim cứng** (ESP-IDF 5.5.7, `nlohmann-json` 3.12.0) để firmware không tự đổi khi không ai sửa gì. Bản 5.5
+là bản đầu tiên cho phép lấy socket của kết nối MQTT bằng hàm chính thức (`esp_mqtt_client_get_transport` và
+`esp_transport_get_socket`).
+
 ## Chưa làm, và phải làm trước khi tin firmware này
 
-1. **Nạp lên board và chạy.** Mọi thứ trong `main.cpp` (Wi-Fi, TLS, NVS, I2C, PWM, watchdog) mới chỉ qua trình biên
-   dịch. Thứ tự thử: xem `docs/CHECKLIST_THIET_BI_THAT.md`.
+1. **Nạp lên board và chạy.** TLS, MQTT, NVS và queue đã chạy trong trình giả lập. Wi-Fi, I2C, PWM và watchdog mới chỉ
+   qua trình biên dịch. Thứ tự thử: xem `docs/CHECKLIST_THIET_BI_THAT.md`.
 2. **Tên máy của broker.** Chứng chỉ broker của Docker stack cấp cho tên dùng trong mạng Docker. Board thật gọi
    broker bằng tên khác, nên cần cấp lại chứng chỉ có tên đó.
 3. **Giờ thực.** Trước khi SNTP trả lời, đồng hồ gần 0: lệnh không bị coi là hết hạn, và hub thay

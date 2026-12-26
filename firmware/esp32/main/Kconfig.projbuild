@@ -20,6 +20,16 @@ menu "HomePulse device"
             bool "Sensor (SHT4x on I2C, presence input)"
     endchoice
 
+    choice HOMEPULSE_NETWORK
+        prompt "Network"
+        default HOMEPULSE_NETWORK_WIFI
+        config HOMEPULSE_NETWORK_WIFI
+            bool "Wi-Fi"
+        config HOMEPULSE_NETWORK_EMULATOR
+            bool "The chip emulator's wired card (tests only)"
+            select ETH_USE_OPENETH
+    endchoice
+
     config HOMEPULSE_WIFI_SSID
         string "Wi-Fi network name"
         default "homepulse"

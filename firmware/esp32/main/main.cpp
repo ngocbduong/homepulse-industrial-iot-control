@@ -8,7 +8,7 @@
 //   network thread               esp-mqtt's own task (it calls on_mqtt_event)
 //   Inbox (mutex + condition)    a FreeRTOS queue
 //   main thread                  the "device" task: owns the runtime, calls tick()
-//   libmosquitto Outbox          esp_mqtt_client_enqueue
+//   libmosquitto Outbox          the "sender" task: esp_mqtt_client_publish
 //   boot-history file            8 bytes in NVS
 //   SimulatedRoom                ChipProbe: SHT4x, presence pin, the chip's own thermometer
 //   (nothing to drive)           a relay pin, or PWM for the fan
@@ -16,7 +16,8 @@
 // Every decision is still made by homepulse_core and homepulse_runtime, compiled from the same
 // files the unit tests run. Nothing in this file decides anything; it only connects.
 //
-// STATUS: builds for the targets listed in ../README.md. It has NOT been run on a board.
+// STATUS: builds for the targets listed in ../README.md, and runs in Espressif's chip emulator
+// (../emulator-test/). It has NOT been run on a board.
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -35,19 +36,26 @@
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
 #include "esp_task_wdt.h"
-#include "esp_wifi.h"
+#include "esp_transport.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "homepulse/boot_guard.hpp"
 #include "homepulse/runtime.hpp"
 #include "homepulse/sht4x.hpp"
+#include "lwip/sockets.h"
 #include "mqtt_client.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "sdkconfig.h"
 #include "soc/soc_caps.h"
 #include "sys/time.h"
+
+#if CONFIG_HOMEPULSE_NETWORK_EMULATOR
+#include "esp_eth.h"
+#else
+#include "esp_wifi.h"
+#endif
 
 namespace {
 
@@ -64,9 +72,12 @@ constexpr homepulse::Kind kKind = homepulse::Kind::Sensor;
 #endif
 
 constexpr TickType_t kLoopPeriod = pdMS_TO_TICKS(100);  // the longest tick() ever waits
-constexpr UBaseType_t kInboxLength = 16;  // messages waiting for the device task; more are dropped
+constexpr UBaseType_t kInboxLength = 16;   // messages waiting for the device task; more are dropped
+constexpr UBaseType_t kOutboxLength = 16;  // the same, for messages waiting to be sent
 constexpr uint32_t kDeviceTaskStack = 8192;  // JSON parsing is the deep part
+constexpr uint32_t kSenderTaskStack = 6144;  // encryption is the deep part
 constexpr int kKeepAliveS = 10;
+constexpr int kReconnectPauseMs = 1000;
 
 // The certificate files, linked into the image by EMBED_TXTFILES (each ends in a zero byte).
 extern const char ca_crt[] asm("_binary_ca_crt_start");
@@ -129,20 +140,53 @@ void hand_over(std::unique_ptr<Arrival> arrival) {
 }
 
 // ---- the runtime's way out to the broker --------------------------------------------------------
+struct Departure {
+  std::string topic;
+  std::string payload;
+  bool retain{false};
+};
+
+// Sending may block on a bad network, and the device task must never block. So a task of its own
+// sends. esp_mqtt_client_enqueue does not block either, but its messages leave only when esp-mqtt's
+// task next wakes up, which on a quiet connection takes up to a second.
 class EspOutbox final : public homepulse::Outbox {
  public:
-  void attach(esp_mqtt_client_handle_t client) noexcept { client_ = client; }
+  void begin(esp_mqtt_client_handle_t client) {
+    client_ = client;
+    waiting_ = xQueueCreate(kOutboxLength, sizeof(Departure*));
+    ESP_ERROR_CHECK(waiting_ == nullptr ? ESP_ERR_NO_MEM : ESP_OK);
+    const BaseType_t created =
+        xTaskCreate(&EspOutbox::send_all, "sender", kSenderTaskStack, this, 5, nullptr);
+    ESP_ERROR_CHECK(created == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
+  }
 
   void publish(const std::string& topic, const std::string& payload, const bool retain) override {
-    if (client_ == nullptr || !broker_connected) return;  // QoS 1 cannot help a message never sent
-    // enqueue, not publish: publish writes to the socket and may block the device task.
-    const int id = esp_mqtt_client_enqueue(client_, topic.c_str(), payload.data(),
-                                           static_cast<int>(payload.size()), 1, retain ? 1 : 0, true);
-    if (id < 0) ESP_LOGW(kLog, "could not queue a message for %s", topic.c_str());
+    if (!broker_connected) return;  // QoS 1 cannot help a message never sent
+    auto departure = std::make_unique<Departure>(Departure{topic, payload, retain});
+    Departure* raw = departure.get();
+    if (xQueueSend(waiting_, &raw, 0) == pdTRUE) {
+      departure.release();  // the sender task owns it now
+    } else {
+      ESP_LOGW(kLog, "the network is too slow: dropped a message for %s", topic.c_str());
+    }
   }
 
  private:
+  static void send_all(void* context) {
+    const auto& self = *static_cast<EspOutbox*>(context);
+    for (;;) {
+      Departure* raw = nullptr;
+      if (xQueueReceive(self.waiting_, &raw, portMAX_DELAY) != pdTRUE) continue;
+      const std::unique_ptr<Departure> message(raw);
+      if (!broker_connected) continue;  // it waited too long; the next report tells the hub more
+      const int id = esp_mqtt_client_publish(self.client_, message->topic.c_str(), message->payload.data(),
+                                             static_cast<int>(message->payload.size()), 1, message->retain ? 1 : 0);
+      if (id < 0) ESP_LOGW(kLog, "could not send a message for %s", message->topic.c_str());
+    }
+  }
+
   esp_mqtt_client_handle_t client_{nullptr};
+  QueueHandle_t waiting_{nullptr};
 };
 
 // ---- measurements -------------------------------------------------------------------------------
@@ -276,7 +320,23 @@ void output_begin() {}
 void output_apply(const homepulse::State&) {}
 #endif
 
-// ---- Wi-Fi and time -----------------------------------------------------------------------------
+// ---- network and time ---------------------------------------------------------------------------
+#if CONFIG_HOMEPULSE_NETWORK_EMULATOR
+// The chip emulator has no radio, but it has a wired network card. Only ../emulator-test uses this.
+void link_begin() {
+  const esp_netif_config_t netif_config = ESP_NETIF_DEFAULT_ETH();
+  esp_netif_t* netif = esp_netif_new(&netif_config);
+  const eth_mac_config_t mac_config = ETH_MAC_DEFAULT_CONFIG();
+  eth_phy_config_t phy_config = ETH_PHY_DEFAULT_CONFIG();
+  phy_config.autonego_timeout_ms = 100;
+  const esp_eth_config_t config =
+      ETH_DEFAULT_CONFIG(esp_eth_mac_new_openeth(&mac_config), esp_eth_phy_new_dp83848(&phy_config));
+  esp_eth_handle_t card = nullptr;
+  ESP_ERROR_CHECK(esp_eth_driver_install(&config, &card));
+  ESP_ERROR_CHECK(esp_netif_attach(netif, esp_eth_new_netif_glue(card)));
+  ESP_ERROR_CHECK(esp_eth_start(card));
+}
+#else
 void on_wifi_event(void*, esp_event_base_t base, int32_t id, void*) {
   // Start connecting, and keep trying for ever: a device that gives up on Wi-Fi is a brick.
   const bool begin = base == WIFI_EVENT && id == WIFI_EVENT_STA_START;
@@ -284,9 +344,7 @@ void on_wifi_event(void*, esp_event_base_t base, int32_t id, void*) {
   if (begin || lost) esp_wifi_connect();
 }
 
-void wifi_begin() {
-  ESP_ERROR_CHECK(esp_netif_init());
-  ESP_ERROR_CHECK(esp_event_loop_create_default());
+void link_begin() {
   esp_netif_create_default_wifi_sta();
   const wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
   ESP_ERROR_CHECK(esp_wifi_init(&init));
@@ -300,8 +358,17 @@ void wifi_begin() {
   wifi.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;  // never join an open network of the same name
   ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
   ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi));
+  // By default the radio sleeps between beacons, and a command waits at the access point until it
+  // wakes. These devices have mains or USB power: stay awake.
+  ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
   ESP_ERROR_CHECK(esp_wifi_start());
+}
+#endif
 
+void network_begin() {
+  ESP_ERROR_CHECK(esp_netif_init());
+  ESP_ERROR_CHECK(esp_event_loop_create_default());
+  link_begin();
   // Real time arrives whenever the server answers. Until then the clock reads near zero: commands
   // are not treated as expired (the comparison in the runtime needs our clock to be AHEAD of the
   // deadline), and the boot guard does not use the clock at all.
@@ -316,13 +383,29 @@ struct Topics {
 };
 Topics topics;
 
+// Send small messages at once. Otherwise TCP holds the answer to a command back until the broker has
+// confirmed the receipt that went out just before it. A new connection is a new socket, so this runs
+// after every connect.
+void send_at_once(esp_transport_handle_t transport) {
+  const int yes = 1;
+  const int socket = esp_transport_get_socket(transport);
+  if (socket < 0 || setsockopt(socket, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof(yes)) != 0) {
+    ESP_LOGE(kLog, "could not set TCP_NODELAY: answers will be slow");
+  }
+}
+
 // Runs in esp-mqtt's task. Decides nothing: it subscribes, and hands what arrived to the device
 // task. Nothing may unwind into the C library, so the body is wrapped.
 void on_mqtt_event(void*, esp_event_base_t, int32_t id, void* data) {
   const auto* event = static_cast<esp_mqtt_event_handle_t>(data);
   try {
+    static esp_transport_handle_t transport = nullptr;
     switch (static_cast<esp_mqtt_event_id_t>(id)) {
+      case MQTT_EVENT_BEFORE_CONNECT:  // the only moment at which esp-mqtt allows this call
+        transport = esp_mqtt_client_get_transport(event->client, const_cast<char*>(MQTT_OVER_SSL_SCHEME));
+        break;
       case MQTT_EVENT_CONNECTED: {
+        send_at_once(transport);
         broker_connected = true;
         esp_mqtt_client_subscribe_single(event->client, topics.commands.c_str(), 1);
         esp_mqtt_client_subscribe_single(event->client, homepulse::kHeartbeatTopic, 1);
@@ -368,6 +451,8 @@ esp_mqtt_client_handle_t mqtt_begin(const std::string& will) {
   config.session.last_will.msg_len = static_cast<int>(last_will.size());
   config.session.last_will.qos = 1;
   config.session.last_will.retain = 1;
+  // The first attempt always fails: the network is still coming up. The default pause is 10 s.
+  config.network.reconnect_timeout_ms = kReconnectPauseMs;
   config.buffer.size = 2048;  // one whole command (at most 1024 bytes) plus its topic
   esp_mqtt_client_handle_t client = esp_mqtt_client_init(&config);
   ESP_ERROR_CHECK(client == nullptr ? ESP_FAIL : ESP_OK);
@@ -436,8 +521,8 @@ extern "C" void app_main() {
   // 4. The network. Nothing below this line can block the device task.
   inbox = xQueueCreate(kInboxLength, sizeof(Arrival*));
   ESP_ERROR_CHECK(inbox == nullptr ? ESP_ERR_NO_MEM : ESP_OK);
-  wifi_begin();
-  outbox.attach(mqtt_begin(runtime.status_payload(false)));
+  network_begin();
+  outbox.begin(mqtt_begin(runtime.status_payload(false)));
 
   // 5. From here on, only the device task touches the runtime.
   const BaseType_t created =

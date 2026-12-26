@@ -211,12 +211,12 @@ Raw telemetry is kept for 7 days (`REPORTS_KEPT_FOR` in `hub/crates/hub/src/serv
 
 ## Known Limitations & Roadmap
 
-- On ESP32 the answer to a command may still wait about 40 ms (not measured on a board): `esp-mqtt` offers no option to switch off TCP's delay of small packets.
+- The ESP32 firmware answers a command in about 10 ms in Espressif's chip emulator (it was over 1 s; see [firmware/esp32/README.md](firmware/esp32/README.md)). The delay of real Wi-Fi has not been measured.
 - Kafka runs without TLS or accounts, on an isolated Compose network only (see *Cloud Side*).
 - Browser-to-hub HTTP is currently unencrypted on LAN (flagged as "Weak" in the 3D Security View; place behind Caddy/TLS for production).
 - Development certificates lack revocation (CRL/OCSP) and production provisioning.
 - Web Push notifications (when the browser tab is closed) and native mobile client are planned for a future milestone.
-- ESP-IDF firmware builds cleanly for ESP32-C6/C3 from the same C++ core as the simulator and unit tests, awaiting full physical hardware validation.
+- ESP-IDF firmware builds cleanly for ESP32-C6/C3 from the same C++ core as the simulator and unit tests, and runs in the ESP32-C3 emulator on every push; it still awaits validation on real hardware.
 
 ## Safety Notice
 

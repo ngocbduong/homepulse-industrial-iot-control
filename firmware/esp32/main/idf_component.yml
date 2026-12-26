@@ -1,4 +1,5 @@
 dependencies:
-  idf: ">=5.2"
+  # 5.5 is the first version that lets us reach the MQTT connection's socket. Tested with exactly 5.5.7.
+  idf: "~5.5.7"
   # The same JSON library the simulator uses, so runtime.cpp compiles unchanged.
-  johboh/nlohmann-json: "^3.11.3"
+  johboh/nlohmann-json: "3.12.0"
