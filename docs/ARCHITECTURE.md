@@ -218,7 +218,7 @@ flowchart TB
 - `mqtt::handle(topic, payload)` không đụng mạng, nên toàn bộ đường vào từ thiết bị test được mà không cần broker.
 - **Outbox:** báo cáo và bản sao gửi cloud được ghi trong **cùng một giao dịch** SQLite, nên crash không thể tách đôi hai việc.
 
-Bản Python (`backend/`) được giữ làm chuẩn đối chiếu: bộ test của nó chạy nguyên vẹn trên hub Rust (`hub/conformance/`).
+Bản Python đã được gỡ khỏi mã nguồn (còn trong lịch sử git). Bộ test hành vi viết cho nó được giữ lại và chạy trên hub Rust: `hub/conformance/`.
 
 ### 3.2 Bên trong thiết bị: ba lớp C++
 
@@ -293,7 +293,7 @@ stateDiagram-v2
 
 Chữ ký của cả máy trạng thái: `Decision step(Kind, const State&, const Event&) noexcept`. Lệnh là enum; chuỗi `"on"`, `"setLevel"` chỉ tồn tại ở biên JSON trong `runtime.cpp`.
 
-### 4.2 Vòng đời một lệnh (hub, `store.py` + `services.py`)
+### 4.2 Vòng đời một lệnh (hub, `store.rs` + `services.rs`)
 
 ```mermaid
 stateDiagram-v2
@@ -308,7 +308,7 @@ stateDiagram-v2
 
 Chuyển trạng thái ra khỏi `pending` là nguyên tử (`UPDATE ... WHERE status = 'pending'`), nên ACK đến muộn sau khi lệnh đã hết hạn không đổi được gì.
 
-### 4.3 Trạng thái nhà (hub, `automation.py`)
+### 4.3 Trạng thái nhà (hub, `automation.rs`)
 
 ```mermaid
 stateDiagram-v2

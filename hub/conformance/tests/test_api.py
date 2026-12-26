@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl
 
 import pytest
-from fastapi.testclient import TestClient
+from starlette.testclient import TestClient
 
 OWNER_PASSWORD = "owner-test-password"
 # Marks a call as "this is what a device sends". Devices do not speak HTTP any more: such calls are replayed

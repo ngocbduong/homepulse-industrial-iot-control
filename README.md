@@ -24,7 +24,7 @@ To open on a mobile phone on the same Wi-Fi network, visit `http://<host-LAN-IP>
 
 ## Rust Hub (v0.5)
 
-The hub was rewritten from Python to Rust. Behaviour, API, MQTT contract and database format are the same: the original Python test suite runs **unchanged** against the Rust binary ([hub/conformance](hub/conformance/README.md)), and an existing `homepulse.db` opens as it is.
+The hub was rewritten from Python to Rust. Behaviour, API, MQTT contract and database format are the same: the test suite written for the Python hub passed unchanged against the Rust binary, and still guards it ([hub/conformance](hub/conformance/README.md)), and an existing `homepulse.db` opens as it is.
 
 | Crate | Contents |
 |---|---|
@@ -36,7 +36,7 @@ C code does the work it is best at, as mature libraries behind Rust interfaces: 
 
 Differences from the Python hub: `/docs` and `/openapi.json` are gone; a WebSocket is closed within 20 s after its session ends; `{"online": "false"}` (a text) is refused instead of read as true; the return of a sensor after a total loss is logged.
 
-The Python hub stays in `backend/` as the reference for the tests and is no longer started by Compose.
+The Python hub is no longer in the tree; it is in the git history up to the commit before its removal.
 
 ## Cloud Side: Kafka
 
@@ -122,7 +122,7 @@ To test with shortened real timers outside demo mode: `HOMEPULSE_DWELL_S=20 HOME
 Notes on current sensing limitations:
 - Presence currently relies on a **motion sensor** (the older "desk lamp on = occupied" rule was removed because lamps can be toggled remotely).
 - Standard PIR motion sensors cannot detect a completely stationary person; sitting still for > 10 minutes triggers `away`. Adjust `AWAY_AFTER_S` or substitute an mmWave presence sensor if needed.
-- The default C++ simulator reports a fixed 29.2 °C with continuous presence; cooling and departure branches are verified via deterministic fake-clock tests in `backend/tests/test_automation.py`.
+- The default C++ simulator reports a fixed 29.2 °C with continuous presence; cooling and departure branches are verified via deterministic fake-clock tests in `hub/conformance/tests/test_automation.py`.
 
 ## Live Attack Drill (3D View -> "Run attack drill")
 
@@ -156,19 +156,12 @@ docker compose run --rm acl-check     # 6 ACL tests with control checks
 
 ## Verification & Testing
 
-**Rust Hub (11 Rust tests plus 116 conformance tests):** the Rust tests include one that checks the promises of the fan rule for every combination of inputs, and one that proves presence does not reach the cloud. The conformance tests are the Python hub's own tests, run against the Rust process:
+**Rust Hub (11 Rust tests plus 116 conformance tests):** the Rust tests include one that checks the promises of the fan rule for every combination of inputs, and one that proves presence does not reach the cloud. The conformance tests are written in Python and drive a real hub process from outside:
 
 ```bash
+pip install -r hub/conformance/requirements.txt
 cd hub && cargo test && cargo build --features homepulse-hub/testkit && cargo build -p homepulse-rules --example rules-table && cd ..
-HOMEPULSE_HUB=$PWD/hub/target/debug/homepulse-hub PYTHONPATH=hub/conformance pytest -q backend/tests --ignore backend/tests/test_architecture.py
-```
-
-**Python reference hub (119 Pytest tests):**
-
-```bash
-cd backend
-pip install -r requirements.txt -r requirements-dev.txt
-PYTHONPATH=. pytest -q
+HOMEPULSE_HUB=$PWD/hub/target/debug/homepulse-hub PYTHONPATH=hub/conformance pytest -q hub/conformance/tests
 ```
 
 **C++17 Device Core (61 GoogleTest tests:** 29 for FSM and boot guard, 5 for SHT4x sensor math, 27 for deterministic fake-clock runtime): executed automatically during `docker compose build` (build fails if any test fails). Static analysis and formatting checks (`clang-format`, `cppcheck`, `clang-tidy` with warnings as errors) pass on Ubuntu 24.04.

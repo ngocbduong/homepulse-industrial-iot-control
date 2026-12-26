@@ -4,13 +4,10 @@ device-simulator/build/
 # Rust build artefacts
 hub/target/
 
-# Python runtime and test artefacts
-backend/data/
-backend/*.db
-backend/*.db-*
+# Python caches (tools and conformance tests)
 __pycache__/
 *.pyc
-backend/.pytest_cache/
+.pytest_cache/
 
 # Node/editor artefacts
 node_modules/

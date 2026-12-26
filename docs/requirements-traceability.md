@@ -82,9 +82,9 @@ Cột "Kiểm chứng": **U** = unit test tự động, **I** = đo trên hệ t
 | CLD-01 | Sự có mặt, tài khoản, địa chỉ và nội dung sự kiện không rời nhà | `cloud.rs`: danh sách những gì **được** gửi | U `presence_and_people_stay_at_home` |
 | CLD-02 | Mất Kafka không ảnh hưởng điều khiển trong nhà | Bảng `outbox`; `kafka.rs` chạy riêng | Tắt Kafka trong Docker: lệnh vẫn có ACK sau khoảng 0,1 giây |
 | CLD-03 | Không mất, không đếm trùng báo cáo khi hub, Kafka hoặc phía nhận bị giết | Xóa khỏi outbox sau khi có xác nhận; `progress.seq` ghi cùng giao dịch | U `a_report_that_comes_twice_counts_once`; Docker: 531 báo cáo, Kafka giữ 541 bản, lịch sử đếm 531 |
-| CLD-04 | Hub Rust hành xử như hub Python | `hub/crates/hub` | 116 test của `backend/tests` chạy nguyên vẹn qua `hub/conformance` |
+| CLD-04 | Hub Rust hành xử như hub Python | `hub/crates/hub` | 116 test viết cho hub Python, chạy trên hub Rust: `hub/conformance/tests` |
 
-Tên hàm và file Python ở các bảng trên có bản Rust tương ứng cùng tên trong `hub/crates/hub/src/`; các test đó chạy cho cả hai hub.
+Tên hàm và file Python ở các bảng trên có bản Rust tương ứng cùng tên trong `hub/crates/hub/src/`; các test đó nằm ở `hub/conformance/tests` và chạy trên hub Rust.
 
 ## Những gì chưa được kiểm chứng tự động
 

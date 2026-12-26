@@ -63,8 +63,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install Python test dependencies
-        run: pip install -r requirements.txt -r requirements-dev.txt
-        working-directory: backend
+        run: pip install -r hub/conformance/requirements.txt
       - name: Formatting and lints, as shipped and with the test hooks
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
@@ -75,21 +74,9 @@ jobs:
       - name: Rust tests
         run: cargo test --locked
         working-directory: hub
-      - name: Conformance, the Python hub's tests against the Rust hub
+      - name: Conformance, the behaviour tests against a real hub process
+        env:
+          TMPDIR: /dev/shm   # test databases in memory: the sped-up demo scenarios must not wait for a slow disk
         run: |
           (cd hub && cargo build --locked --features homepulse-hub/testkit && cargo build --locked -p homepulse-rules --example rules-table)
-          HOMEPULSE_HUB=$PWD/hub/target/debug/homepulse-hub PYTHONPATH=hub/conformance pytest -q backend/tests --ignore backend/tests/test_architecture.py
-
-  backend:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install dependencies
-        run: pip install -r requirements.txt -r requirements-dev.txt
-        working-directory: backend
-      - name: Run API tests
-        run: PYTHONPATH=. pytest -q
-        working-directory: backend
+          HOMEPULSE_HUB=$PWD/hub/target/debug/homepulse-hub PYTHONPATH=hub/conformance pytest -q hub/conformance/tests
