@@ -54,7 +54,7 @@ device -> MQTT -> hub -> SQLite (state + outbox, one transaction) -> Kafka -> cl
 
 Kafka is used here because it lets many homes report at their own pace and lets new consumers read the same stream later. Commands never travel through it: the home is controlled from the home.
 
-*Limitation:* the Compose setup is one Kafka broker without encryption or accounts, on a network that only the hub and `cloud-history` share. Before a real hub talks to it over the internet it needs TLS, one account per home, and three brokers. Kafka itself uses about 370 MB of memory; the hub about 6 MB.
+*Limitation:* the Compose setup is one Kafka broker without encryption or accounts, on a network that only the hub and `cloud-history` share. Before a real hub talks to it over the internet it needs TLS, one account per home, and three brokers. Kafka itself uses about 370 MB of memory; the hub under 10 MB, also after 160 logins.
 
 ## Hub Architecture & Security Hardening
 
@@ -211,6 +211,7 @@ Raw telemetry is kept for 7 days (`REPORTS_KEPT_FOR` in `hub/crates/hub/src/serv
 
 ## Known Limitations & Roadmap
 
+- On ESP32 the answer to a command may still wait about 40 ms (not measured on a board): `esp-mqtt` offers no option to switch off TCP's delay of small packets.
 - Kafka runs without TLS or accounts, on an isolated Compose network only (see *Cloud Side*).
 - Browser-to-hub HTTP is currently unencrypted on LAN (flagged as "Weak" in the 3D Security View; place behind Caddy/TLS for production).
 - Development certificates lack revocation (CRL/OCSP) and production provisioning.

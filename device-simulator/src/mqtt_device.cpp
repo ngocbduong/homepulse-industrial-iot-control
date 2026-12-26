@@ -336,6 +336,9 @@ class Device {
     // We run the loop on a thread of our own (so that ANY failure is retried, which the library's
     // own thread does not do) and publish from another: the library has to be told.
     mosquitto_threaded_set(client_, true);
+    // Send small messages at once. Otherwise TCP holds the answer to a command back, for about
+    // 40 ms, until the broker has confirmed the receipt that went out just before it.
+    mosquitto_int_option(client_, MOSQ_OPT_TCP_NODELAY, 1);
     outbox_.attach(client_);
     mosquitto_connect_callback_set(client_, &Device::on_connect_static);
     mosquitto_message_callback_set(client_, &Device::on_message_static);

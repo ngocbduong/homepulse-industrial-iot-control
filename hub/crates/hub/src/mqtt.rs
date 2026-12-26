@@ -9,7 +9,7 @@ use std::time::Duration;
 use rumqttc::tokio_rustls::rustls::crypto::aws_lc_rs;
 use rumqttc::tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use rumqttc::tokio_rustls::rustls::{ClientConfig, ConfigBuilder, Error as TlsError, RootCertStore, WantsVerifier};
-use rumqttc::{AsyncClient, Event, Incoming, MqttOptions, QoS, TlsConfiguration, Transport};
+use rumqttc::{AsyncClient, Event, Incoming, MqttOptions, NetworkOptions, QoS, TlsConfiguration, Transport};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -160,6 +160,11 @@ pub fn start(hub: &Arc<Hub>, link: &Arc<Link>, broker: &Broker) -> std::result::
         options.set_transport(Transport::tls_with_config(TlsConfiguration::Rustls(Arc::new(config))));
     }
     let (client, mut events) = AsyncClient::new(options, 200);
+    // Send small messages at once. Otherwise TCP holds a command back, for about 40 ms, until the broker has confirmed
+    // whatever the hub sent just before it.
+    let mut network = NetworkOptions::new();
+    network.set_tcp_nodelay(true);
+    events.set_network_options(network);
     let wire = Arc::new(BrokerWire { client, connected: AtomicBool::new(false) });
     link.attach(Some(wire.clone()));
 

@@ -19,4 +19,6 @@ CMD ["homepulse-cloud-history"]
 FROM runtime AS hub
 COPY --from=build /build/target/release/homepulse-hub /usr/local/bin/
 EXPOSE 8000
+# Each password check borrows 16 MB. Blocks above 1 MB go straight back to the system instead of staying with the process.
+ENV MALLOC_MMAP_THRESHOLD_=1048576
 CMD ["homepulse-hub"]
