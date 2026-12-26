@@ -1,0 +1,29 @@
+[package]
+name = "homepulse-hub"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+# Lets the conformance tests move the clock and feed in device messages. Never enabled in the shipped image.
+testkit = []
+
+[dependencies]
+homepulse-rules = { path = "../rules" }
+axum = { version = "0.8.9", features = ["ws"] }
+base64 = "0.23.1"
+chrono.workspace = true
+hex = "0.4.3"
+rand = "0.10.5"
+rdkafka.workspace = true
+rumqttc = "0.25.1"
+rusqlite.workspace = true
+scrypt = { version = "0.12.0", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11.3"
+tokio.workspace = true
+tower-http = { version = "0.7.1", features = ["fs"] }
+
+[lints]
+workspace = true

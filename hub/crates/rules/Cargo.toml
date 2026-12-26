@@ -1,0 +1,11 @@
+[package]
+name = "homepulse-rules"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# Deliberately empty. The rules can be compiled for a hub, a server or a microcontroller because they need nothing.
+[dependencies]
+
+[lints]
+workspace = true

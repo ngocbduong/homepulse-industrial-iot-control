@@ -1,4 +1,5 @@
-# One hub process (API, automation and the MQTT adapter), one broker, five devices.
+# At home: one hub process (API, automation and the MQTT adapter), one MQTT broker, five devices.
+# In the cloud: Kafka and the service that turns reports into long-term history. The home works the same without them.
 # Secrets come from .env (create it once with: python tools/init_env.py). Compose refuses to start without them.
 # Certificates are created on first start by the "certs" service, into the "certs" volume.
 
@@ -27,7 +28,7 @@ services:
       - certs:/certs
 
   control-plane:
-    build: ./backend
+    build: { context: ./hub, target: hub }
     restart: unless-stopped   # comes back after a crash and after the machine reboots
     depends_on:
       certs:
@@ -45,6 +46,10 @@ services:
       HOMEPULSE_DWELL_S: ${HOMEPULSE_DWELL_S:-300}
       HOMEPULSE_HOLD_S: ${HOMEPULSE_HOLD_S:-300}
       HOMEPULSE_OWNER_PASSWORD: ${HOMEPULSE_OWNER_PASSWORD:?run "python tools/init_env.py" first}
+      # Leave this out and nothing is sent anywhere. What may leave the home: hub/crates/hub/src/cloud.rs
+      HOMEPULSE_KAFKA_BROKERS: kafka:9092
+      HOMEPULSE_HOME_ID: ${HOMEPULSE_HOME_ID:-home-01}
+    networks: [default, cloud]   # the only container on both: devices cannot reach Kafka, Kafka cannot reach devices
     volumes:
       - homepulse-data:/app/data
       - ./frontend:/app/frontend:ro
@@ -111,6 +116,41 @@ services:
       - device-state:/var/lib/homepulse
       - { type: volume, source: certs, target: /certs, read_only: true, volume: { subpath: plug-demo-01 } }
 
+  # ---- the cloud side ----------------------------------------------------------------------------------------------
+  # One broker without encryption or accounts, reachable only on the "cloud" network of this machine. Before a real hub
+  # talks to a real cloud over the internet this needs TLS, one account per home, and three brokers.
+  kafka:
+    image: apache/kafka:4.4.0
+    restart: unless-stopped
+    networks: [cloud]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://localhost:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"   # the hub creates its two topics; a misspelt name is an error
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx256m
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+
+  # Read it with:  docker compose exec cloud-history homepulse-cloud-history report
+  cloud-history:
+    build: { context: ./hub, target: cloud-history }
+    restart: unless-stopped
+    networks: [cloud]
+    environment:
+      KAFKA_BROKERS: kafka:9092
+      CLOUD_HISTORY_DB: /app/data/history.db
+    volumes:
+      - cloud-history-data:/app/data
+
   # Negative tests for the broker. Not started by "up"; run with:  docker compose run --rm acl-check
   # It mounts EVERY identity's key in order to impersonate them, which is exactly why it is a test tool only.
   acl-check:
@@ -122,7 +162,12 @@ services:
       - ./tools/acl_check.py:/tools/acl_check.py:ro
       - certs:/allcerts:ro
 
+networks:
+  cloud:
+
 volumes:
   homepulse-data:
+  kafka-data:
+  cloud-history-data:
   device-state:   # boot history: the simulator's stand-in for flash memory; must outlive the container
   certs:

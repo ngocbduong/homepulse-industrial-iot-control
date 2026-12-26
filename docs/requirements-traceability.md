@@ -70,10 +70,21 @@ Cột "Kiểm chứng": **U** = unit test tự động, **I** = đo trên hệ t
 
 | Mã | Yêu cầu | Hiện thực | Kiểm chứng |
 |---|---|---|---|
-| ARC-01 | Lớp `domain` và `application` của hub không phụ thuộc web, database hay MQTT | Cấu trúc thư mục `backend/app/` | U `test_architecture.py` (đọc các dòng import) |
-| ARC-02 | Đường vào từ thiết bị test được không cần broker | `MqttAdapter.handle(topic, payload)` | U `test_mqtt_adapter.py` |
+| ARC-01 | Luật tự động không phụ thuộc web, database, MQTT hay đồng hồ | Crate `hub/crates/rules`: `no_std`, không có thư viện nào | Trình biên dịch |
+| ARC-02 | Đường vào từ thiết bị test được không cần broker | `mqtt::handle(topic, payload)` | U `test_mqtt_adapter.py` |
 | ARC-03 | Logic an toàn của thiết bị là hàm thuần, không I/O, không heap, không exception | `fsm.hpp`: `step()` là `noexcept`, không include gì ngoài `<cstdint>` | U `fsm_tests.cpp`; xem code |
 | ARC-04 | Hành vi của thiết bị với message và thời gian test được không cần mạng hay đồng hồ thật | `DeviceRuntime` nhận `Outbox` và `Instant` từ ngoài | U `runtime_tests.cpp` |
+
+## Cloud (CLD)
+
+| Mã | Yêu cầu | Hiện thực | Kiểm chứng |
+|---|---|---|---|
+| CLD-01 | Sự có mặt, tài khoản, địa chỉ và nội dung sự kiện không rời nhà | `cloud.rs`: danh sách những gì **được** gửi | U `presence_and_people_stay_at_home` |
+| CLD-02 | Mất Kafka không ảnh hưởng điều khiển trong nhà | Bảng `outbox`; `kafka.rs` chạy riêng | Tắt Kafka trong Docker: lệnh vẫn có ACK sau khoảng 0,1 giây |
+| CLD-03 | Không mất, không đếm trùng báo cáo khi hub, Kafka hoặc phía nhận bị giết | Xóa khỏi outbox sau khi có xác nhận; `progress.seq` ghi cùng giao dịch | U `a_report_that_comes_twice_counts_once`; Docker: 531 báo cáo, Kafka giữ 541 bản, lịch sử đếm 531 |
+| CLD-04 | Hub Rust hành xử như hub Python | `hub/crates/hub` | 116 test của `backend/tests` chạy nguyên vẹn qua `hub/conformance` |
+
+Tên hàm và file Python ở các bảng trên có bản Rust tương ứng cùng tên trong `hub/crates/hub/src/`; các test đó chạy cho cả hai hub.
 
 ## Những gì chưa được kiểm chứng tự động
 

@@ -1,6 +1,6 @@
 # HomePulse v0.4: Local-First AIoT Device Control System
 
-HomePulse is a local-first IoT device control system built with a Python (FastAPI) hub, C++17 device firmware/simulators, and an mTLS-authenticated MQTT broker. Three web clients share a single authenticated API (REST + WebSocket) without relying on any external IoT cloud:
+HomePulse is a local-first IoT device control system built with a Rust hub, C++17 device firmware/simulators, and an mTLS-authenticated MQTT broker. Three web clients share a single authenticated API (REST + WebSocket) and keep working without any cloud. Reports can additionally stream through Kafka into a long-term history service:
 
 | Client | URL | Purpose |
 |---|---|---|
@@ -9,7 +9,7 @@ HomePulse is a local-first IoT device control system built with a Python (FastAP
 | 3D Security View | `http://localhost:8080/3d.html` | Read-only visualization of three trust zones, live message flows, and live attack drills |
 
 - **Video Demo:** [YouTube Demo](https://youtu.be/q4Zxw7C2hjk)
-- **Architecture:** C4 model (Context, Container, Component, Code), sequence flows, and deployment diagrams in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Everything runs locally on the home network with no cloud dependency.
+- **Architecture:** C4 model (Context, Container, Component, Code), sequence flows, and deployment diagrams in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The home runs entirely on the local network; the Kafka side is optional and nothing at home waits for it.
 
 ## Quick Start
 
@@ -22,25 +22,59 @@ Open `http://localhost:8080` and sign in as `owner` with the generated password 
 
 To open on a mobile phone on the same Wi-Fi network, visit `http://<host-LAN-IP>:8080`. Note that browsers only allow PWA installation over HTTPS or `localhost`; to install on LAN, place a TLS reverse proxy (such as Caddy) in front and set `HOMEPULSE_COOKIE_SECURE=1`.
 
-## Hub Architecture & Security Hardening (v0.4)
+## Rust Hub (v0.5)
+
+The hub was rewritten from Python to Rust. Behaviour, API, MQTT contract and database format are the same: the original Python test suite runs **unchanged** against the Rust binary ([hub/conformance](hub/conformance/README.md)), and an existing `homepulse.db` opens as it is.
+
+| Crate | Contents |
+|---|---|
+| `hub/crates/rules` | The automation rules. Pure functions, `no_std`, no dependencies: the compiler itself keeps I/O out |
+| `hub/crates/hub` | The hub process: storage, use cases, MQTT, HTTP/WebSocket, demo, Kafka publisher |
+| `hub/crates/cloud-history` | The cloud side: consumes Kafka and keeps hourly history |
+
+C code does the work it is best at, as mature libraries behind Rust interfaces: SQLite and librdkafka. No C or `unsafe` code is written in this repository's hub.
+
+Differences from the Python hub: `/docs` and `/openapi.json` are gone; a WebSocket is closed within 20 s after its session ends; `{"online": "false"}` (a text) is refused instead of read as true; the return of a sensor after a total loss is logged.
+
+The Python hub stays in `backend/` as the reference for the tests and is no longer started by Compose.
+
+## Cloud Side: Kafka
+
+```
+device -> MQTT -> hub -> SQLite (state + outbox, one transaction) -> Kafka -> cloud-history -> hourly history
+```
+
+| Question | Answer |
+|---|---|
+| What if Kafka is down? | Nothing changes at home. Reports wait in the `outbox` table (up to 700,000, about three days) and leave later, in order |
+| Can a report be lost or counted twice? | Up to the outbox limit, no. A report is deleted from the outbox only after Kafka confirms it. Every report has a number; `cloud-history` stores the highest number seen in the same transaction as the data, so repeats count once |
+| What leaves the home? | Temperature, humidity, power and faults, plus type/severity/device of a fixed list of events. **Never** presence, home state, user names, addresses or message texts. The whole filter is `hub/crates/hub/src/cloud.rs` |
+| How do I switch it off? | Remove `HOMEPULSE_KAFKA_BROKERS` from `docker-compose.yml` |
+| How do I read the history? | `docker compose exec cloud-history homepulse-cloud-history report` |
+
+Kafka is used here because it lets many homes report at their own pace and lets new consumers read the same stream later. Commands never travel through it: the home is controlled from the home.
+
+*Limitation:* the Compose setup is one Kafka broker without encryption or accounts, on a network that only the hub and `cloud-history` share. Before a real hub talks to it over the internet it needs TLS, one account per home, and three brokers. Kafka itself uses about 370 MB of memory; the hub about 6 MB.
+
+## Hub Architecture & Security Hardening
 
 | Change | File | Issue Addressed from v0.3 |
 |---|---|---|
-| Session login with `HttpOnly; SameSite=Strict` cookies, scrypt password hashing, brute-force rate limiting | `backend/app/adapters/http_auth.py` | Unauthenticated REST endpoints |
-| Three roles (`guest < member < owner`) with a single permission table | `backend/app/domain/policy.py` | Role-based access control |
-| `actor` derived from authenticated session; stored in `requested_by` | `backend/app/main.py` | Client-supplied `actor` spoofing |
-| Devices communicate only through the MQTT broker (no device HTTP endpoints) | `backend/app/adapters/mqtt.py` | Forged HTTP ACK/telemetry |
-| WebSocket `/ws` with `Origin` validation and bounded per-client queues | `backend/app/adapters/realtime.py` | 10-second polling on dashboard |
-| Hub tracks device `mode` and `fault` state | `backend/app/domain/models.py` | `FaultLockout` not visible in UI |
-| Atomic ACK update (`UPDATE ... WHERE status='pending'`) | `backend/app/adapters/sqlite_store.py` | Concurrent duplicate ACKs |
-| Telemetry excluded from audit log; 24-hour alert count queried via SQL | `services.py`, `store.py` | Alert counter resetting to 0 |
-| Background offline sweep and automation loop running every 15 seconds | `backend/app/main.py` | `AUTO-03` only ran on manual click |
-| Frontend served same-origin with API, CSP enabled, no `innerHTML`, `?api=` removed | `main.py`, `frontend/` | XSS via `?api=` query parameter |
+| Session login with `HttpOnly; SameSite=Strict` cookies, scrypt password hashing, brute-force rate limiting | `hub/crates/hub/src/auth.rs` | Unauthenticated REST endpoints |
+| Three roles (`guest < member < owner`) with a single permission table | `hub/crates/hub/src/policy.rs` | Role-based access control |
+| `actor` derived from authenticated session; stored in `requested_by` | `hub/crates/hub/src/http.rs` | Client-supplied `actor` spoofing |
+| Devices communicate only through the MQTT broker (no device HTTP endpoints) | `hub/crates/hub/src/mqtt.rs` | Forged HTTP ACK/telemetry |
+| WebSocket `/ws` with `Origin` validation and bounded per-client queues | `hub/crates/hub/src/http.rs` | 10-second polling on dashboard |
+| Hub tracks device `mode` and `fault` state | `hub/crates/hub/src/model.rs` | `FaultLockout` not visible in UI |
+| Atomic ACK update (`UPDATE ... WHERE status='pending'`) | `hub/crates/hub/src/store.rs` | Concurrent duplicate ACKs |
+| Telemetry excluded from audit log; 24-hour alert count queried via SQL | `services.rs`, `store.rs` | Alert counter resetting to 0 |
+| Background offline sweep and automation loop running every 15 seconds | `hub/crates/hub/src/main.rs` | `AUTO-03` only ran on manual click |
+| Frontend served same-origin with API, CSP enabled, no `innerHTML`, `?api=` removed | `http.rs`, `frontend/` | XSS via `?api=` query parameter |
 | Containers run as non-root users; broker bound to loopback only | `Dockerfile`, `docker-compose.yml` | Least-privilege container hardening |
 
 ## Presence & Temperature Automation
 
-Automation rules live in `backend/app/domain/rules.py` (two pure finite-state machines and a pure decision function); state persistence and orchestration live in `backend/app/application/automation.py`.
+Automation rules live in `hub/crates/rules/src/lib.rs` (two pure finite-state machines and a pure decision function); state persistence and orchestration live in `hub/crates/hub/src/automation.rs`.
 
 ```mermaid
 stateDiagram-v2
@@ -77,10 +111,10 @@ Both the Dashboard and 3D Security View provide a **Demo** bar. Click a scenario
 | Switches the fan off by hand | 76 s | Fan starts automatically, is turned off manually, stays off even as room warms; everyone leaves and returns -> automation resumes |
 | Everyone leaves | 54 s | Fan running, occupancy clears, fan turns off after simulated 10-minute timeout |
 
-What is real vs. simulated during demo mode (`backend/app/application/demo.py`):
+What is real vs. simulated during demo mode (`hub/crates/hub/src/demo.rs`):
 
 - **Simulated:** The room environment (a lightweight thermal model that heats up and cools down based on actual fan speed, plus a scripted occupant).
-- **Real:** Every automation decision (`automation.run`), MQTT command delivery to the C++ fan process, and thermal feedback driven by the speed reported back by the real fan process.
+- **Real:** Every automation decision (`automation::run`), MQTT command delivery to the C++ fan process, and thermal feedback driven by the speed reported back by the real fan process.
 - **30x time compression:** 5 min wait = 10 s, 2 min = 4 s, 10 min away timeout = 20 s. System wall clocks remain untouched so audit timestamps stay accurate.
 
 To test with shortened real timers outside demo mode: `HOMEPULSE_DWELL_S=20 HOMEPULSE_HOLD_S=20 docker compose up -d`.
@@ -122,7 +156,14 @@ docker compose run --rm acl-check     # 6 ACL tests with control checks
 
 ## Verification & Testing
 
-**Python Hub (119 Pytest tests**, including architecture boundary tests and broker-free MQTT adapter tests):
+**Rust Hub (11 Rust tests plus 116 conformance tests):** the Rust tests include one that checks the promises of the fan rule for every combination of inputs, and one that proves presence does not reach the cloud. The conformance tests are the Python hub's own tests, run against the Rust process:
+
+```bash
+cd hub && cargo test && cargo build --features homepulse-hub/testkit && cargo build -p homepulse-rules --example rules-table && cd ..
+HOMEPULSE_HUB=$PWD/hub/target/debug/homepulse-hub PYTHONPATH=hub/conformance pytest -q backend/tests --ignore backend/tests/test_architecture.py
+```
+
+**Python reference hub (119 Pytest tests):**
 
 ```bash
 cd backend
@@ -140,14 +181,14 @@ Both the Dashboard and 3D View include a **Break it** fault-injection bar (requi
 |---|---|---|
 | **Fan power loss** | Broker marks offline immediately; fan reconnects after 0.5 s in `Off` state with `bootId` incremented. Hub logs "Restarted" and resets occupancy to `away` | Persistent `bootId`; MQTT Last Will |
 | **Fan network outage (25 s)** | Card switches to Offline within seconds. Commands return 409 (never queued). On reconnect, stale commands are never executed | MQTT Last Will; hub rejects offline targets; 30 s command TTL (`expires_at_ms`) |
-| **Primary sensor failure (45 s)** | Automation fails over to backup sensor and logs an alert; reverts automatically when primary recovers | Sensor fallback chain in `automation.read_room()` |
+| **Primary sensor failure (45 s)** | Automation fails over to backup sensor and logs an alert; reverts automatically when primary recovers | Sensor fallback chain in `automation::read_room()` |
 | **Main sensor online but not measuring** (reports `null`) | Temperature comes from the backup sensor; occupancy still comes from the main sensor | Same fallback chain (verified in unit tests) |
 | **Both sensors fail** | Falls back to fan's onboard temperature sensor; occupancy becomes unknown, holding current state safely | Same fallback chain (verified in unit tests) |
 | **Hub silent (> 15 min)** | Smart plug shuts down safely; fan and light hold current state | `homepulse/hub/heartbeat`; `HubSilent` event in `fsm.cpp` |
 | **Hub crash** | Container restarts within seconds; SQLite state and sessions persist; occupancy resets to `away` | `restart: unless-stopped`; persistent SQLite volume |
 | **Fan boot loop** | After 5 consecutive restarts failing within 30 s, fan locks itself out (`boot_loop`) and refuses power-on across reboots. Hub raises critical alert; `owner` must click "Clear fault" | `register_boot()` in C++ core |
 
-Raw telemetry is kept for 7 days (`TELEMETRY_KEPT_FOR` in `backend/app/application/services.py`) and cleaned up at start and every hour; the event log is kept. The database file does not shrink afterwards, its free space is reused. SQLite runs in WAL mode: stop the hub before copying the `.db` file by hand, or the part still in `.db-wal` will be missing.
+Raw telemetry is kept for 7 days (`REPORTS_KEPT_FOR` in `hub/crates/hub/src/services.rs`) and cleaned up at start and every hour; the event log is kept. The database file does not shrink afterwards, its free space is reused. SQLite runs in WAL mode: stop the hub before copying the `.db` file by hand, or the part still in `.db-wal` will be missing.
 
 *Note:* The fault-injection topic (`--fault-injection on` in compose) is restricted by ACL to `hub` only and must be disabled on production hardware.
 
@@ -163,8 +204,8 @@ Raw telemetry is kept for 7 days (`TELEMETRY_KEPT_FOR` in `backend/app/applicati
 
 ## Design Decisions
 
-- **`fault.reset` restricted to `owner` only** (rationale documented in `backend/app/domain/policy.py`).
-- **Empty home turns fan off completely** (rationale documented in `fan_level_when_nobody_home()`, `backend/app/application/automation.py`).
+- **`fault.reset` restricted to `owner` only** (rationale documented in `hub/crates/hub/src/policy.rs`).
+- **Empty home turns fan off completely** (rationale documented at `FAN_LEVEL_WHEN_NOBODY_HOME`, `hub/crates/rules/src/lib.rs`).
 
 ## Documentation
 
@@ -177,6 +218,7 @@ Raw telemetry is kept for 7 days (`TELEMETRY_KEPT_FOR` in `backend/app/applicati
 
 ## Known Limitations & Roadmap
 
+- Kafka runs without TLS or accounts, on an isolated Compose network only (see *Cloud Side*).
 - Browser-to-hub HTTP is currently unencrypted on LAN (flagged as "Weak" in the 3D Security View; place behind Caddy/TLS for production).
 - Development certificates lack revocation (CRL/OCSP) and production provisioning.
 - Web Push notifications (when the browser tab is closed) and native mobile client are planned for a future milestone.

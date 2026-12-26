@@ -1,6 +1,6 @@
 # Hợp đồng MQTT — v0.4
 
-Tài liệu này là thỏa thuận giữa thiết bị (C++) và hub (Python). Hai bên chỉ biết nhau qua những gì viết ở đây. Sơ đồ tổng thể: [ARCHITECTURE.md](ARCHITECTURE.md).
+Tài liệu này là thỏa thuận giữa thiết bị (C++) và hub (Rust). Hai bên chỉ biết nhau qua những gì viết ở đây. Sơ đồ tổng thể: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 So với v0.3, hợp đồng **chỉ thêm, không đổi tên**: thiết bị v0.3 vẫn nói chuyện được với hub v0.4 (nó chỉ không có các khả năng mới).
 
@@ -122,7 +122,7 @@ Kết nối: TLS trên cổng 8883, cả hai bên trình chứng chỉ do CA c�
 
 Hệ quả cho hợp đồng:
 
-- **Topic là danh tính đáng tin, payload thì không.** Hub (`adapters/mqtt.py`) lấy ID thiết bị từ topic. Telemetry có `deviceId` khác với topic bị bỏ. ACK được hub đối chiếu với thiết bị mà lệnh đã gửi tới; lệch thì hub trả 403 và ghi sự kiện mức nghiêm trọng.
+- **Topic là danh tính đáng tin, payload thì không.** Hub (`mqtt.rs`) lấy ID thiết bị từ topic. Telemetry có `deviceId` khác với topic bị bỏ. ACK được hub đối chiếu với thiết bị mà lệnh đã gửi tới; lệch thì hub trả 403 và ghi sự kiện mức nghiêm trọng.
 - Khi ACL chặn một lệnh publish, broker **không báo lỗi** cho client; message lặng lẽ biến mất. Đừng thiết kế thiết bị dựa trên việc nhận được thông báo từ chối.
 - Last Will cũng đi qua ACL với danh tính của thiết bị đã đăng ký nó.
 

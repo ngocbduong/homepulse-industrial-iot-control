@@ -1,4 +1,4 @@
-# HomePulse v0.4 — Kiến trúc hệ thống (mô hình C4)
+# HomePulse v0.5 — Kiến trúc hệ thống (mô hình C4)
 
 Tài liệu này mô tả hệ thống **đúng như code đang chạy**, theo bốn mức phóng to của mô hình C4, cộng thêm ba sơ đồ động và một sơ đồ triển khai.
 
@@ -19,20 +19,23 @@ Quy ước ô: **Tên** / `[loại: công nghệ]` / việc nó làm. Đường 
 
 ## 0. Hệ thống có dùng cloud IoT không?
 
-**Không.** HomePulse là hệ *local-first*: hub, broker và thiết bị đều chạy trong nhà, trên một máy. Khi đang chạy, không gói dữ liệu nào cần ra Internet.
+**Có, nhưng chỉ để lưu lịch sử.** HomePulse vẫn là hệ *local-first*: hub, broker và thiết bị chạy trong nhà, và không có quyết định nào chờ cloud. Từ v0.5, hub gửi thêm một bản báo cáo đã lược bỏ thông tin riêng tư sang Kafka, nơi `cloud-history` gộp thành lịch sử theo giờ.
 
 | Câu hỏi | Trả lời |
 |---|---|
-| Có dùng AWS IoT Core, Azure IoT Hub hay dịch vụ tương tự không? | Không |
+| Kafka mất thì nhà có chạy không? | Có. Báo cáo nằm chờ trong bảng `outbox` của SQLite, tối đa 700.000 bản (khoảng ba ngày), rồi gửi tiếp đúng thứ tự |
+| Lệnh điều khiển có đi qua Kafka không? | Không. Kafka chỉ có một chiều: từ nhà ra |
+| Có dùng AWS IoT Core, Azure IoT Hub hay dịch vụ tương tự không? | Không. Trong Compose, "cloud" là hai container trên cùng máy, ở một mạng riêng |
+| Dữ liệu "có người ở nhà" đi đâu? | Chỉ vào file SQLite trên máy bạn. Bộ lọc ở `hub/crates/hub/src/cloud.rs`, có test canh |
+| Tắt phần cloud thế nào? | Bỏ dòng `HOMEPULSE_KAFKA_BROKERS` trong `docker-compose.yml` |
 | Giao diện có tải gì từ CDN không? | Không. Three.js nằm sẵn trong `frontend/vendor/`; chính sách CSP chỉ cho phép tải từ chính hub |
-| Khi nào hệ thống cần Internet? | Chỉ lúc **build**: tải image Docker, gói Python, gói Debian. Build xong có thể rút dây mạng |
-| Dữ liệu "có người ở nhà" đi đâu? | Chỉ vào file SQLite trên máy bạn |
+| Khi nào hệ thống cần Internet? | Chỉ lúc **build**: tải image Docker và các thư viện. Build xong có thể rút dây mạng |
 
 Vì sao chọn như vậy:
 
 - **Bề mặt tấn công nhỏ.** Các vụ tấn công hàng loạt vào thiết bị nối mạng thường đi qua một dịch vụ dùng chung hoặc một cổng mở ra Internet. Ở đây không có cả hai.
 - **Mất Internet vẫn chạy.** Mọi luật tự động nằm ở hub trong nhà.
-- **Dữ liệu cá nhân không rời nhà**, nên nhẹ gánh GDPR.
+- **Sự có mặt, tài khoản và nội dung sự kiện không rời nhà.** Số đo điện năng thì có, và nó vẫn nói lên phần nào thói quen sinh hoạt; người vận hành phía cloud cần biết điều này.
 
 Cái giá phải trả, và khi nào cloud trở nên cần thiết:
 
@@ -91,12 +94,18 @@ flowchart TB
   end
 
   subgraph home["HomePulse — chạy trong nhà, một máy"]
-    hub["<b>Hub</b><br/>[Python 3.12, FastAPI, paho-mqtt]<br/>MỘT tiến trình: API, đăng nhập,<br/>tự động hóa, và adapter MQTT"]
+    hub["<b>Hub</b><br/>[Rust: axum, rumqttc, rusqlite, rdkafka]<br/>MỘT tiến trình: API, đăng nhập,<br/>tự động hóa, MQTT, gửi Kafka"]
     db[("<b>Database</b><br/>[SQLite, 1 file]<br/>Thiết bị, telemetry, lệnh, sự kiện,<br/>tài khoản, phiên, trạng thái nhà")]
     broker["<b>Message Broker</b><br/>[Eclipse Mosquitto 2.0]<br/>Trung chuyển message, giữ Last Will,<br/>kiểm chứng chỉ và ACL"]
     dev["<b>Device x5</b><br/>[C++17, libmosquitto]<br/>2 cảm biến, quạt, đèn, ổ cắm.<br/>Tự quyết nhận hay từ chối lệnh"]
     boot[("<b>Boot history</b><br/>[File trên volume]<br/>Số lần khởi động của từng thiết bị")]
     certs[("<b>Chứng chỉ</b><br/>[Volume, mỗi danh tính một thư mục]<br/>CA riêng; mỗi container chỉ thấy<br/>khóa của chính nó")]
+  end
+
+  subgraph cloud["Cloud — mạng riêng, chỉ hub nối được cả hai bên"]
+    kafka["<b>Kafka</b><br/>[Apache Kafka, 1 node]<br/>homepulse.telemetry, homepulse.events"]
+    history["<b>Cloud history</b><br/>[Rust]<br/>Gộp theo giờ, nhận ra bản tin trùng"]
+    hdb[("<b>History</b><br/>[SQLite]")]
   end
 
   user --> dash
@@ -108,13 +117,16 @@ flowchart TB
   dev <-->|"MQTT qua TLS, QoS 1<br/>mỗi thiết bị một chứng chỉ"| broker
   dev -->|"Đọc lúc khởi động, ghi lại"| boot
   certs -.->|"Đọc lúc khởi động"| broker
+  hub -->|"Bảng outbox, đã lọc riêng tư"| kafka
+  kafka --> history
+  history --> hdb
 
   classDef person fill:#08427b,stroke:#052e56,color:#fff
   classDef container fill:#438dd5,stroke:#2e6295,color:#fff
   classDef store fill:#438dd5,stroke:#2e6295,color:#fff
   class user person
-  class dash,view3d,hub,broker,dev container
-  class db,boot,certs store
+  class dash,view3d,hub,broker,dev,kafka,history container
+  class db,boot,certs,hdb store
   linkStyle 5,6 stroke:#16a34a,stroke-width:2px
 ```
 
@@ -144,83 +156,69 @@ Quyền trên từng topic (file `mosquitto/acl`): `hub` đọc telemetry, ack, 
 
 ## 3. Mức 3 — Component
 
-### 3.1 Bên trong Hub: ba lớp, mũi tên chỉ đi vào trong
+### 3.1 Bên trong Hub
 
 ```mermaid
 flowchart TB
   client["Dashboard, 3D view"]
   broker["Mosquitto"]
+  kafka["Kafka"]
   db[("SQLite")]
 
-  subgraph hub["Hub — một tiến trình Python (backend/app/)"]
-    main["<b>main.py</b><br/>[Composition root + bảng route HTTP]<br/>Nối adapter vào use case;<br/>đổi lỗi nghiệp vụ thành mã HTTP"]
-    subgraph adapters["adapters/ — biết về thế giới bên ngoài"]
-      a_mqtt["<b>mqtt.py</b><br/>Topic và payload.<br/>handle(topic, payload)"]
-      a_store["<b>sqlite_store.py</b><br/>Nơi duy nhất viết SQL"]
-      a_auth["<b>http_auth.py</b><br/>Phiên đăng nhập, scrypt"]
-      a_rt["<b>realtime.py</b><br/>Phát thay đổi qua WebSocket"]
-      a_sec["<b>security.py</b><br/>Thử tấn công broker"]
+  subgraph hub["Hub — một tiến trình Rust (hub/crates/)"]
+    main["<b>main.rs</b><br/>Đọc cấu hình, nối các phần, hẹn giờ"]
+    subgraph edges["Tiếp xúc với bên ngoài"]
+      http["<b>http.rs, auth.rs</b><br/>API, WebSocket, đăng nhập.<br/>Quyền là kiểu của tham số"]
+      mqtt["<b>mqtt.rs</b><br/>Topic và payload.<br/>handle(topic, payload)"]
+      sec["<b>security.rs</b><br/>Thử tấn công broker"]
+      kfk["<b>kafka.rs</b><br/>Gửi outbox, xóa khi đã xác nhận"]
     end
-    subgraph application["application/ — hệ thống LÀM gì"]
-      svc["<b>services.py</b><br/>Nhận báo cáo, xử lý ACK,<br/>tạo lệnh, hủy lệnh hết hạn"]
-      auto["<b>automation.py</b><br/>Chọn nguồn đo, tiến trạng thái nhà,<br/>xếp lệnh cho quạt"]
-      demo["<b>demo.py</b><br/>Kịch bản demo, mô hình nhiệt"]
-      ports["<b>ports.py</b><br/>Giao diện Storage"]
+    subgraph usecases["Hệ thống LÀM gì"]
+      svc["<b>services.rs</b><br/>Nhận báo cáo, xử lý ACK,<br/>tạo lệnh, hủy lệnh hết hạn"]
+      auto["<b>automation.rs</b><br/>Chọn nguồn đo, tiến trạng thái nhà,<br/>xếp lệnh cho quạt"]
+      demo["<b>demo.rs</b><br/>Kịch bản demo, mô hình nhiệt"]
     end
-    subgraph domain["domain/ — luật, không phụ thuộc gì"]
-      rules["<b>rules.py</b><br/>next_home_state, desired_fan_level<br/>(hàm thuần)"]
-      models["<b>models.py, policy.py</b><br/>Thực thể, bảng quyền"]
-      errors["<b>errors.py</b><br/>Lỗi nghiệp vụ"]
-      clock["<b>clock.py</b>"]
-    end
+    store["<b>store.rs</b><br/>Nơi duy nhất viết SQL"]
+    cloud["<b>cloud.rs</b><br/>Cái gì được rời khỏi nhà (hàm thuần)"]
+    rules["<b>crate homepulse-rules</b><br/>next_home_state, desired_fan_level<br/>(hàm thuần, no_std, không thư viện)"]
   end
 
-  client -->|"REST, WebSocket"| main
-  broker <-->|"MQTT"| a_mqtt
-  main --> a_auth
-  main --> svc
-  main --> a_sec
-  a_mqtt --> svc
+  client <-->|"REST, WebSocket"| http
+  broker <-->|"MQTT"| mqtt
+  http --> svc
+  http --> sec
+  http --> demo
+  mqtt --> svc
   svc --> auto
-  svc --> ports
-  auto --> rules
-  auto --> ports
   demo --> auto
-  svc --> errors
-  rules --> models
-  auto --> clock
-  a_store -.->|"hiện thực"| ports
-  a_store --> db
-  a_store -->|"on_change"| a_rt
-  a_store -->|"on_change: lệnh mới"| a_mqtt
-  a_rt -->|"WebSocket"| client
+  auto --> rules
+  svc --> store
+  auto --> store
+  store --> cloud
+  store --> db
+  store -->|"observe: mọi thay đổi"| http
+  store -->|"observe: lệnh mới"| mqtt
+  store -->|"outbox"| kfk
+  kfk --> kafka
 
-  classDef adapter fill:#85bbf0,stroke:#5d82a8,color:#000
+  classDef edge fill:#85bbf0,stroke:#5d82a8,color:#000
   classDef app fill:#fde68a,stroke:#b45309,color:#000
-  classDef dom fill:#a7f3d0,stroke:#059669,color:#000
+  classDef pure fill:#a7f3d0,stroke:#059669,color:#000
   classDef ext fill:#999,stroke:#666,color:#fff
-  class a_mqtt,a_store,a_auth,a_rt,a_sec,main adapter
-  class svc,auto,demo,ports app
-  class rules,models,errors,clock dom
-  class client,broker,db ext
+  class http,mqtt,sec,kfk,main,store edge
+  class svc,auto,demo app
+  class rules,cloud pure
+  class client,broker,db,kafka ext
 ```
 
-| Lớp | Được import | Không được import |
-|---|---|---|
-| `domain/` | Thư viện chuẩn, pydantic | `application`, `adapters`, FastAPI, sqlite3, paho |
-| `application/` | `domain` | `adapters`, FastAPI, sqlite3, paho |
-| `adapters/` | `application`, `domain`, mọi thư viện | — |
-| `main.py` | Tất cả | — |
+- **Luật tự động không thể chạm vào I/O.** `homepulse-rules` là một crate riêng, `no_std`, không có thư viện nào. Bản Python phải có một test đọc các dòng `import` để canh việc này; ở đây trình biên dịch canh.
+- **Khác bản Python:** không còn giao diện `Storage` ở giữa. Use case gọi thẳng `Store`, vì chỉ có một cách lưu trữ và test chạy trên SQLite thật.
+- **Không thể quên kiểm quyền.** Hàm xử lý nhận `Allowed<CommandSend>` thì chỉ chạy được khi người gọi đã đăng nhập và có quyền đó.
+- **Lỗi nghiệp vụ là một `enum`** (`error.rs`). HTTP đổi nó thành mã trạng thái; MQTT ghi log rồi bỏ message.
+- `mqtt::handle(topic, payload)` không đụng mạng, nên toàn bộ đường vào từ thiết bị test được mà không cần broker.
+- **Outbox:** báo cáo và bản sao gửi cloud được ghi trong **cùng một giao dịch** SQLite, nên crash không thể tách đôi hai việc.
 
-Quy tắc này được **kiểm tự động**: `tests/test_architecture.py` đọc các dòng `import` và làm hỏng bộ test nếu lớp trong với ra lớp ngoài.
-
-Hệ quả thấy được trong code:
-
-- `services.py` không ném `HTTPException`. Nó ném `UnknownDevice`, `DeviceOffline`... và mỗi adapter tự quyết: HTTP đổi thành mã trạng thái (bảng `ERROR_STATUS` trong `main.py`), MQTT ghi log rồi bỏ message.
-- `MqttAdapter.handle(topic, payload)` không đụng mạng, nên toàn bộ đường vào từ thiết bị test được mà không cần broker.
-- Lưu trữ đi qua giao diện `Storage` trong `ports.py`; use case không biết phía sau là SQLite.
-
-Nợ còn lại: `main.py` vừa là composition root vừa giữ bảng route HTTP; `store` vẫn được tạo lúc import; ID của quạt và cảm biến vẫn là hằng số trong `rules.py`.
+Bản Python (`backend/`) được giữ làm chuẩn đối chiếu: bộ test của nó chạy nguyên vẹn trên hub Rust (`hub/conformance/`).
 
 ### 3.2 Bên trong thiết bị: ba lớp C++
 
@@ -479,10 +477,10 @@ Kiểm chứng: bài diễn tập trong 3D view đóng vai kẻ lạ (lớp 1); 
 
 File `HUONG_DAN_CODE_CORE_HOMEPULSE_A_Z.md` mô tả kiến trúc đích. So với hiện trạng:
 
-| Hạng mục | Hiện tại (v0.4) | Còn lại | Bước |
+| Hạng mục | Hiện tại (v0.5) | Còn lại | Bước |
 |---|---|---|---|
 | Gateway | **Đã xong:** là adapter trong hub, publish ngay khi có lệnh | — | E |
-| Lớp nghiệp vụ | **Đã xong:** ba lớp, lỗi nghiệp vụ riêng, ranh giới có test canh | `store` tạo lúc import; ID thiết bị là hằng số; luật chưa là dữ liệu | E, F |
+| Lớp nghiệp vụ | **Đã xong:** luật là crate riêng không phụ thuộc gì, lỗi nghiệp vụ riêng | ID thiết bị là hằng số; luật chưa là dữ liệu | E, F |
 | Broker | **Đã xong:** TLS, chứng chỉ riêng từng thiết bị, ACL theo topic | Thu hồi chứng chỉ; cấp phát lúc sản xuất | D |
 | FSM thiết bị | **Đã xong:** hàm thuần `step()`, lệnh là enum, `Starting` là trạng thái thật | — | A |
 | Test thiết bị | **Đã xong:** 61 test C++, runtime test được không cần broker | File thực thi mỏng chỉ kiểm qua Docker | C |

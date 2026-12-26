@@ -1,0 +1,1 @@
+PERMISSIONS = {"fault.reset": "owner"}

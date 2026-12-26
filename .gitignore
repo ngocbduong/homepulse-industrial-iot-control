@@ -1,6 +1,9 @@
 # C++ build artefacts
 device-simulator/build/
 
+# Rust build artefacts
+hub/target/
+
 # Python runtime and test artefacts
 backend/data/
 backend/*.db
