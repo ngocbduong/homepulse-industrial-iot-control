@@ -75,7 +75,20 @@ def test_demo_restores_real_time_and_releases_the_sensor() -> None:
     play("leave_again")
     assert timing == rules.REAL_TIMING
     assert automation.HOLD_EPOCH is None
-    assert not demo.is_overriding(rules.SENSOR_ID)
+    assert automation.SIMULATED_SENSOR is None
+
+
+def test_a_demo_never_releases_a_fault_lockout() -> None:
+    client = fresh_client()
+    import app.main as main
+
+    locked = telemetry(1, device=FAN, on=False, level=0, mode="fault_lockout", fault="over_temperature")
+    assert client.post("/api/telemetry", json=locked, headers=GW).status_code == 202
+    runner = demo.DemoRunner(main.store, lambda _message: None, speed=20.0)
+    runner.start("manual_off", "member1")
+    runner.join(timeout=30)
+    assert main.store.last_command_time(FAN) is None                      # nothing at all was sent to the fan
+    assert [e for e in client.get("/api/events?limit=100").json() if e["type"] == "demo_step_refused"]
 
 
 def test_demo_needs_permission_and_a_known_scenario() -> None:

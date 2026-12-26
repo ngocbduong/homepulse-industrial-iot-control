@@ -11,6 +11,7 @@ from . import clock
 
 
 COMMAND_TTL_S = 30
+CLOCK_NOT_SET_BEFORE_MS = 1_577_836_800_000   # 2020-01-01: no device of this system has really lived earlier
 
 
 class DeviceKind(str, Enum):
@@ -49,7 +50,7 @@ class TelemetryIn(BaseModel):
     # Counts the device's boots. A restart begins a new sequence, so (device, boot, sequence) stays unique.
     boot_id: int = Field(default=0, alias="bootId", ge=0)
     sequence: int = Field(ge=1)
-    timestamp_ms: int = Field(alias="timestampMs", ge=1)
+    timestamp_ms: int = Field(alias="timestampMs", ge=0)
     capability: Literal["deviceState"]
     state: DeviceState
 
@@ -59,6 +60,8 @@ class TelemetryIn(BaseModel):
     @classmethod
     def timestamp_must_not_be_unreasonably_old(cls, value: int) -> int:
         now_ms = int(datetime.now(tz=timezone.utc).timestamp() * 1000)
+        if value < CLOCK_NOT_SET_BEFORE_MS:
+            return now_ms   # a microcontroller before its first NTP answer counts from 1970: use the time of arrival
         if value < now_ms - 86_400_000:
             raise ValueError("timestamp is older than 24 hours")
         return value

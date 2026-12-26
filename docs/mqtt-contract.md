@@ -37,7 +37,9 @@ So với v0.3, hợp đồng **chỉ thêm, không đổi tên**: thiết bị v
 |---|---|
 | `bootId` | Số lần thiết bị đã khởi động, lưu bền, chỉ tăng. Thiếu trường này được hiểu là 0 ("thiết bị không báo số boot") |
 | `sequence` | Tăng dần trong một lần boot, bắt đầu lại từ 1 sau khi khởi động lại. Có thể có khoảng trống |
-| Khóa duy nhất ở hub | `(deviceId, bootId, sequence)`. Trùng cả ba thì hub trả 409 và bỏ qua: đó là việc bình thường của QoS 1 |
+| Khóa duy nhất ở hub | `(deviceId, bootId, sequence)`. Trùng cả ba **và** cùng `timestampMs` thì hub bỏ qua: đó là việc bình thường của QoS 1. Trùng cả ba nhưng khác `timestampMs` nghĩa là thiết bị đã mất bộ đếm boot (xóa flash, thay board): báo cáo được nhận và thay bản cũ |
+| `timestampMs` | Trước năm 2020 nghĩa là thiết bị chưa có giờ thực: hub dùng giờ nhận được. Từ 2020 trở đi mà cũ hơn 24 giờ thì bị từ chối |
+| `temperatureC` | −40 đến 150, hoặc `null`. Cố ý rộng hơn mọi ngưỡng an toàn, để báo cáo của thiết bị quá nhiệt vẫn tới được hub |
 | `mode` | `off`, `starting`, `running`, `fault_lockout`. `starting` kéo dài khoảng 0,3 giây sau lệnh bật; ACK của lệnh bật vì thế báo `starting`, telemetry kế tiếp báo `running` |
 | `fault` | `none`, `over_temperature`, `over_current`, `sensor_timeout`, `boot_loop`. `sensor_timeout`: quạt không có số đo dùng được về chính nó (nhiệt độ hoặc công suất không phải là số) nên tự khóa. Thiết bị đang khóa giữ nguyên lỗi **đầu tiên**. `temperatureC` và `humidityPct` là `null` khi thiết bị không đo được (không có cảm biến, hoặc khung dữ liệu sai checksum); thiết bị không bao giờ gửi một con số bịa. `powerW` luôn là số: không đo được thì là 0 và `fault` nói lý do |
 | `level` của cảm biến | 1 = có người, 0 = không. (Một trường mang hai nghĩa; nên tách thành `motion` khi đổi sang `hp/v1`) |

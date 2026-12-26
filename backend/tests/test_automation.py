@@ -274,3 +274,47 @@ def test_desired_fan_level(changes: dict, expected: tuple) -> None:
 ])
 def test_next_home_state(state: str, in_state: float, since_presence: float | None, expected: str) -> None:
     assert next_home_state(state, in_state, since_presence) == expected
+
+
+# ---- switched on by hand while nobody is home ----------------------------------------------------------------
+def test_a_fan_switched_on_in_an_empty_home_is_taken_back_when_nobody_comes() -> None:
+    home = Home()
+    home.sensor(28.0, present=False)
+    home.user({"command": "setLevel", "level": 3})
+    clock.advance(timing.unattended_s - 5)
+    home.fan(on=True, level=3)
+    assert home.sensor(28.0, present=False) == []                        # may still be on the way home
+    clock.advance(5)
+    commands = home.sensor(28.0, present=False)
+    assert [(c["level"], c["reason"]) for c in commands] == [(0, "nobody_home")]
+
+
+def test_asking_again_restarts_the_unattended_time() -> None:
+    home = Home()
+    home.sensor(28.0, present=False)
+    home.user({"command": "setLevel", "level": 3})
+    clock.advance(timing.unattended_s - 60)
+    home.user({"command": "setLevel", "level": 2})
+    clock.advance(120)
+    home.fan(on=True, level=2)
+    assert home.sensor(28.0, present=False) == []
+
+
+def test_someone_coming_home_keeps_the_fan_that_was_switched_on_for_them() -> None:
+    home = Home()
+    home.sensor(28.0, present=False)
+    home.user({"command": "setLevel", "level": 3})
+    clock.advance(timing.unattended_s - 60)
+    home.sensor(28.0, present=True)
+    clock.advance(120)
+    home.fan(on=True, level=3)
+    assert home.sensor(28.0, present=True) == []
+    assert home.fan_level() == 3
+
+
+def test_unknown_presence_does_not_count_as_nobody() -> None:
+    home = Home()
+    home.sensor(28.0, present=False)
+    home.user({"command": "setLevel", "level": 3})
+    clock.advance(timing.unattended_s + 60)                               # and the room sensors have gone silent
+    assert home.fan(on=True, level=3, temperatureC=28.0) == []

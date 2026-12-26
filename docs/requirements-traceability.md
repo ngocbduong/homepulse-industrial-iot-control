@@ -25,7 +25,7 @@ Cột "Kiểm chứng": **U** = unit test tự động, **I** = đo trên hệ t
 | RES-01 | Thiết bị khởi động lại vẫn được hub nhận | `bootId`, khóa `(device, boot, sequence)` | U `test_resilience.py`; I mất điện quạt |
 | RES-02 | Hub biết thiết bị mất kết nối trong vài giây | Last Will, `device_connection_changed` | U `test_resilience.py`; I mất mạng quạt |
 | RES-03 | Hub không nhận lệnh cho thiết bị offline | `main.send_command` | U `test_resilience.py`; I mất mạng quạt |
-| RES-04 | Cảm biến chính hỏng thì dùng cảm biến dự phòng | `automation.read_room` | U `test_resilience.py`; I "Main sensor fails" |
+| RES-04 | Cảm biến chính hỏng, hoặc còn online mà không đo được nhiệt độ, thì dùng cảm biến dự phòng | `automation.read_room` | U `test_resilience.py`; I "Main sensor fails" |
 | RES-05 | Không còn cảm biến hiện diện: trạng thái nhà đứng yên, quạt giữ nguyên | `automation._run` | U `test_resilience.py` |
 | RES-06 | Hub khởi động lại thì coi như nhà trống và cảm nhận lại | `main.py` lúc khởi động | U `test_resilience.py`; I dừng hub |
 | RES-07 | Hub và broker tự chạy lại sau sự cố | `restart: unless-stopped` | I "Hub crashes" |
@@ -41,6 +41,7 @@ Cột "Kiểm chứng": **U** = unit test tự động, **I** = đo trên hệ t
 | AUT-04 | Từ 27 °C trở xuống: quạt về mức 1, không tắt | `desired_fan_level` | U `test_automation.py`; M "Comes home and stays" |
 | AUT-05 | Người dùng tắt tay: tự động hóa không đụng tới khi mọi người rời nhà | `record_user_command` | U `test_automation.py`; M "Switches the fan off by hand" |
 | AUT-06 | Nhà trống 10 phút: quạt tắt | `fan_level_when_nobody_home` | U `test_automation.py`; M "Everyone leaves" |
+| AUT-10 | Bật tay khi nhà trống mà 30 phút không có ai: tự động hóa nắm lại, quạt tắt | `automation._end_unattended_run` | U `test_automation.py` (4 test) |
 | AUT-07 | Sau mọi lệnh tới quạt: 5 phút không đổi tự động | `MIN_HOLD_S` | U `test_automation.py` |
 | AUT-08 | Không gửi lệnh cho quạt đang khóa hoặc offline, không lặp lệnh bị từ chối | `desired_fan_level` | U `test_automation.py` |
 | AUT-09 | Không quyết định theo số đo cũ hơn 60 giây | `read_room` | U `test_automation.py` |
@@ -54,6 +55,7 @@ Cột "Kiểm chứng": **U** = unit test tự động, **I** = đo trên hệ t
 | SEC-03 | Không có mật khẩu mặc định | `auth.bootstrap_owner`, `tools/init_env.py` | Xem code |
 | SEC-04 | Dò mật khẩu bị chặn sau 5 lần sai | `auth.LoginLimiter` | U `test_api.py` |
 | SEC-05 | Ba vai trò với quyền tăng dần | `policy.py` | U `test_api.py` |
+| SEC-14 | Kịch bản demo không gỡ được khóa lỗi, dù ai chạy | `demo._user_switches_fan_off` đi qua `services.request_command` | U `test_demo.py` |
 | SEC-06 | Người ra lệnh lấy từ phiên, không từ nội dung request | `main.send_command` | U `test_api.py` |
 | SEC-07 | WebSocket từ trang khác bị từ chối | `main.realtime` | U `test_api.py` |
 | SEC-08 | Giao diện không chạy script hay tải tài nguyên từ nơi khác | CSP trong `main.py`; không dùng `innerHTML` | U `test_api.py` (header); kiểm tra bằng trình duyệt |

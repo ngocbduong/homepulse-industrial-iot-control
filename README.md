@@ -59,6 +59,7 @@ stateDiagram-v2
 | Temperature between 27 and 29 °C | Hold current level (hysteresis band prevents rapid switching) |
 | User manually turns the fan **off** | Automation respects manual override until everyone leaves; "Resume now" button re-enables automation immediately |
 | User manually turns the fan **on** | Automation immediately regulates speed by temperature without waiting 5 minutes |
+| User turns the fan **on** while nobody is home, and nobody arrives for 30 minutes | Automation takes over again and turns the fan off; each new command restarts the 30 minutes |
 | Everyone leaves | Fan turns off and manual overrides clear; next arrival starts fresh |
 | Command just sent to fan (manual or auto) | Hold state for the next 5 minutes |
 | Fan in `FaultLockout` or offline | Do not send commands |
@@ -76,7 +77,7 @@ Both the Dashboard and 3D Security View provide a **Demo** bar. Click a scenario
 | Switches the fan off by hand | 76 s | Fan starts automatically, is turned off manually, stays off even as room warms; everyone leaves and returns -> automation resumes |
 | Everyone leaves | 54 s | Fan running, occupancy clears, fan turns off after simulated 10-minute timeout |
 
-What is real vs. simulated during demo mode (`backend/app/demo.py`):
+What is real vs. simulated during demo mode (`backend/app/application/demo.py`):
 
 - **Simulated:** The room environment (a lightweight thermal model that heats up and cools down based on actual fan speed, plus a scripted occupant).
 - **Real:** Every automation decision (`automation.run`), MQTT command delivery to the C++ fan process, and thermal feedback driven by the speed reported back by the real fan process.
@@ -121,7 +122,7 @@ docker compose run --rm acl-check     # 6 ACL tests with control checks
 
 ## Verification & Testing
 
-**Python Hub (106 Pytest tests**, including architecture boundary tests and broker-free MQTT adapter tests):
+**Python Hub (117 Pytest tests**, including architecture boundary tests and broker-free MQTT adapter tests):
 
 ```bash
 cd backend
@@ -140,6 +141,7 @@ Both the Dashboard and 3D View include a **Break it** fault-injection bar (requi
 | **Fan power loss** | Broker marks offline immediately; fan reconnects after 0.5 s in `Off` state with `bootId` incremented. Hub logs "Restarted" and resets occupancy to `away` | Persistent `bootId`; MQTT Last Will |
 | **Fan network outage (25 s)** | Card switches to Offline within seconds. Commands return 409 (never queued). On reconnect, stale commands are never executed | MQTT Last Will; hub rejects offline targets; 30 s command TTL (`expires_at_ms`) |
 | **Primary sensor failure (45 s)** | Automation fails over to backup sensor and logs an alert; reverts automatically when primary recovers | Sensor fallback chain in `automation.read_room()` |
+| **Main sensor online but not measuring** (reports `null`) | Temperature comes from the backup sensor; occupancy still comes from the main sensor | Same fallback chain (verified in unit tests) |
 | **Both sensors fail** | Falls back to fan's onboard temperature sensor; occupancy becomes unknown, holding current state safely | Same fallback chain (verified in unit tests) |
 | **Hub silent (> 15 min)** | Smart plug shuts down safely; fan and light hold current state | `homepulse/hub/heartbeat`; `HubSilent` event in `fsm.cpp` |
 | **Hub crash** | Container restarts within seconds; SQLite state and sessions persist; occupancy resets to `away` | `restart: unless-stopped`; persistent SQLite volume |

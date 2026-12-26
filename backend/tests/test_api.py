@@ -137,8 +137,9 @@ def test_health_and_seeded_devices() -> None:
 
 def test_telemetry_duplicate_is_rejected() -> None:
     client = fresh_client()
-    assert client.post("/api/telemetry", json=telemetry(1), headers=GW).status_code == 202
-    response = client.post("/api/telemetry", json=telemetry(1), headers=GW)
+    report = telemetry(1)
+    assert client.post("/api/telemetry", json=report, headers=GW).status_code == 202
+    response = client.post("/api/telemetry", json=report, headers=GW)
     assert response.status_code == 409
     assert response.json()["detail"] == "duplicate telemetry sequence"
 

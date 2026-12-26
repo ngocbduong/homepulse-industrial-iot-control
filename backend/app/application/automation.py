@@ -14,6 +14,7 @@ from ..domain.rules import BACKUP_SENSOR_ID, FAN_ID, SENSOR_ID, FanContext, Room
 from .ports import Storage
 
 HOLD_EPOCH: datetime | None = None   # commands created before this moment do not start a hold (set by the demo)
+SIMULATED_SENSOR: str | None = None   # sensor a demo scenario is playing; reports from the real one are set aside
 _RUN_LOCK = threading.Lock()         # device reports, the timer and the demo may all call run() at once
 
 _HOME_MESSAGES = {
@@ -28,10 +29,10 @@ _COMMAND_MESSAGES = {
     "nobody_home": "Nobody home: fan adjusted to save energy",
 }
 _SOURCE_MESSAGES = {
-    SENSOR_ID: ("info", "Main sensor is reporting again"),
-    BACKUP_SENSOR_ID: ("warning", "Main sensor is not reporting: using the backup sensor"),
-    FAN_ID: ("warning", "No room sensor is reporting: using the fan's own temperature. "
-                        "Presence is unknown, so the home state is frozen"),
+    SENSOR_ID: ("info", "Main sensor is measuring again"),
+    BACKUP_SENSOR_ID: ("warning", "Main sensor gives no temperature: using the backup sensor"),
+    FAN_ID: ("warning", "No room sensor gives a temperature: using the fan's own. "
+                        "If presence is unknown too, the home state is frozen"),
     None: ("critical", "No temperature source at all: automation leaves every device as it is"),
 }
 
@@ -52,19 +53,20 @@ def _is_fresh(device, now: datetime) -> bool:
 
 
 def read_room(store: Storage, now: datetime) -> RoomReading:
-    """Main sensor, else the backup sensor, else the temperature a neighbouring device measures itself.
+    """Temperature: main sensor, else the backup sensor, else what the fan measures itself.
 
-    The last step gives a temperature but no presence: "we cannot tell whether someone is home" is a different
-    fact from "nobody is home", and the caller must not treat it as an empty house.
+    A sensor can be online and still have no temperature (null: its measuring part failed), so each step asks for a
+    value, not just for a sign of life. Presence comes from the first room sensor that reports at all. Without one it
+    is None: "we cannot tell whether someone is home" is a different fact from "nobody is home", and the caller must
+    not treat it as an empty house.
     """
-    for sensor_id in (SENSOR_ID, BACKUP_SENSOR_ID):
-        sensor = store.get_device(sensor_id)
-        if _is_fresh(sensor, now):
-            return RoomReading(sensor.state.temperature_c, sensor.state.level > 0, sensor_id)
+    sensors = [device for device in map(store.get_device, (SENSOR_ID, BACKUP_SENSOR_ID)) if _is_fresh(device, now)]
+    present = sensors[0].state.level > 0 if sensors else None
     fan = store.get_device(FAN_ID)
-    if _is_fresh(fan, now) and fan.state.temperature_c is not None:
-        return RoomReading(fan.state.temperature_c, None, FAN_ID)
-    return RoomReading(None, None, None)
+    for device in sensors + ([fan] if _is_fresh(fan, now) else []):
+        if device.state.temperature_c is not None:
+            return RoomReading(device.state.temperature_c, present, device.id)
+    return RoomReading(None, present, sensors[0].id if sensors else None)
 
 
 def _note_source(store: Storage, source: str | None) -> None:
@@ -95,6 +97,19 @@ def _advance_home(store: Storage, present: bool, now: datetime) -> str:
     return new_state
 
 
+def _end_unattended_run(store: Storage, now: datetime) -> None:
+    """The fan was switched on by hand while nobody was home, and nobody came: automation takes it back."""
+    if store.get_override(FAN_ID) != "engaged":
+        return
+    last_sign_of_a_person = max(filter(None, (store.last_user_command_time(FAN_ID), store.get_home()[2])), default=None)
+    seconds_unattended = _seconds(now, last_sign_of_a_person)
+    if seconds_unattended is not None and seconds_unattended >= timing.unattended_s:
+        store.clear_override(FAN_ID)
+        store.add_event(Event(type="automation_override", device_id=FAN_ID,
+                              message="Switched on by hand, but nobody came home: automation is in charge again",
+                              details={"mode": None, "secondsUnattended": round(seconds_unattended)}))
+
+
 def run(store: Storage) -> list[CommandRecord]:
     """Advance the home state and apply the fan rule. Called on every device report and on a timer."""
     with _RUN_LOCK:
@@ -112,6 +127,8 @@ def _run(store: Storage) -> list[CommandRecord]:
         home = store.get_home()[0]      # cannot tell who is home: keep what we believed, change nothing
     else:
         home = _advance_home(store, present=reading.present, now=now)
+        if home == "away":
+            _end_unattended_run(store, now)
 
     last_command = store.last_command_time(fan.id)
     if HOLD_EPOCH is not None and last_command is not None and last_command < HOLD_EPOCH:

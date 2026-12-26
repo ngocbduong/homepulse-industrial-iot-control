@@ -92,8 +92,8 @@ biết firmware **vừa** flash 4 MB. Chúng không cho biết RAM lúc chạy: 
    dịch. Thứ tự thử: xem `docs/CHECKLIST_THIET_BI_THAT.md`.
 2. **Tên máy của broker.** Chứng chỉ broker của Docker stack cấp cho tên dùng trong mạng Docker. Board thật gọi
    broker bằng tên khác, nên cần cấp lại chứng chỉ có tên đó.
-3. **Giờ thực.** Trước khi SNTP trả lời, đồng hồ gần 0: lệnh không bị coi là hết hạn, và `timestampMs` trong
-   telemetry sai. Bộ canh boot không dùng đồng hồ nên không bị ảnh hưởng.
+3. **Giờ thực.** Trước khi SNTP trả lời, đồng hồ gần 0: lệnh không bị coi là hết hạn, và hub thay
+   `timestampMs` bằng giờ nó nhận được. Bộ canh boot không dùng đồng hồ nên không bị ảnh hưởng.
 4. **Bảo mật của sản phẩm thật:** flash encryption, secure boot, cấp chứng chỉ riêng cho từng thiết bị lúc sản xuất,
    cập nhật OTA có chữ ký. Chưa có cái nào.
 5. **Dây cứng cho an toàn.** Bảo vệ quá nhiệt và quá dòng ở đây là phần mềm. Thiết bị thật cần cầu chì nhiệt và

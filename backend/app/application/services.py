@@ -10,9 +10,12 @@ from ..domain import clock, rules
 from ..domain.errors import (AnswerFromWrongDevice, CommandNotPending, DeviceOffline, InvalidReading, NotAllowed,
                              UnknownCommand, UnknownDevice, UnsupportedCommand)
 from ..domain.models import CommandAcknowledgement, CommandRecord, Event, TelemetryIn
-from . import automation, demo
+from . import automation
 from .ports import Storage
 
+# Outside this the number is nonsense. It is deliberately wider than any safe temperature: a device that overheats must
+# still be heard, because the same report carries its fault lockout.
+PLAUSIBLE_TEMPERATURE_C = (-40.0, 150.0)
 RESTART_ALERT_COUNT = 3
 RESTART_ALERT_WINDOW = timedelta(minutes=10)
 
@@ -21,7 +24,8 @@ RESTART_ALERT_WINDOW = timedelta(minutes=10)
 def validate_telemetry(store: Storage, telemetry: TelemetryIn) -> None:
     if store.get_device(telemetry.device_id) is None:
         raise UnknownDevice("unknown device")
-    if telemetry.state.temperature_c is not None and not -20 <= telemetry.state.temperature_c <= 80:
+    lowest, highest = PLAUSIBLE_TEMPERATURE_C
+    if telemetry.state.temperature_c is not None and not lowest <= telemetry.state.temperature_c <= highest:
         raise InvalidReading("temperature out of supported range")
     if telemetry.state.humidity_pct is not None and not 0 <= telemetry.state.humidity_pct <= 100:
         raise InvalidReading("humidity out of supported range")
@@ -31,7 +35,7 @@ def validate_telemetry(store: Storage, telemetry: TelemetryIn) -> None:
 
 def ingest_telemetry(store: Storage, telemetry: TelemetryIn) -> None:
     validate_telemetry(store, telemetry)
-    if demo.is_overriding(telemetry.device_id):
+    if telemetry.device_id == automation.SIMULATED_SENSOR:
         return   # a demo scenario is playing the sensor's part; the real reading is set aside meanwhile
     # Telemetry is not written to the audit trail: one row every two seconds per device buries the alerts
     # people need to read. Realtime clients receive it through Storage.on_change instead.

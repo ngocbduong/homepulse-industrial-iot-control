@@ -1,6 +1,9 @@
 """What the hub does when things break: restarts, lost connections, late commands, failed sensors."""
 from __future__ import annotations
 
+import time
+
+from app.application import automation
 from app.domain import clock, rules
 from app.domain.models import COMMAND_TTL_S
 from app.domain.rules import timing
@@ -21,6 +24,10 @@ def events(client, event_type: str) -> list[dict]:
     return [e for e in client.get("/api/events?limit=100").json() if e["type"] == event_type]
 
 
+def device(client, device_id: str) -> dict:
+    return next(d for d in client.get("/api/devices").json() if d["id"] == device_id)
+
+
 # ---- device power loss: bootId -----------------------------------------------------------------------------
 def test_restarted_device_is_accepted_even_though_its_sequence_starts_again() -> None:
     client = fresh_client()
@@ -35,8 +42,57 @@ def test_restarted_device_is_accepted_even_though_its_sequence_starts_again() ->
 
 def test_same_boot_same_sequence_is_still_a_duplicate() -> None:
     client = fresh_client()
-    assert report(client, 1, FAN, boot=7).status_code == 202
-    assert report(client, 1, FAN, boot=7).status_code == 409
+    body = {**telemetry(1, device=FAN), "bootId": 7}
+    assert client.post("/api/telemetry", json=body, headers=GW).status_code == 202
+    assert client.post("/api/telemetry", json=body, headers=GW).status_code == 409   # QoS 1 redelivers the same bytes
+
+
+def test_a_device_that_lost_its_boot_counter_is_still_heard() -> None:
+    client = fresh_client()
+    long_ago = int(time.time() * 1000) - 3_600_000
+    for sequence in (1, 2, 3):
+        old = {**telemetry(sequence, device=FAN, on=False, level=0), "bootId": 1, "timestampMs": long_ago + sequence}
+        assert client.post("/api/telemetry", json=old, headers=GW).status_code == 202
+    # Flash erased or board replaced: boot 1, sequence 1 again, and this time the fan is running.
+    assert report(client, 1, FAN, boot=1, on=True, level=3).status_code == 202
+    assert device(client, FAN)["state"]["level"] == 3
+
+
+def test_a_device_without_the_real_time_is_still_heard() -> None:
+    client = fresh_client()
+    body = {**telemetry(1, device=FAN, on=True, level=2), "bootId": 1, "timestampMs": 5_000}   # five seconds after 1970
+    assert client.post("/api/telemetry", json=body, headers=GW).status_code == 202
+    stamped = client.get(f"/api/devices/{FAN}/telemetry").json()[-1]["timestampMs"]
+    assert abs(stamped - time.time() * 1000) < 60_000                     # the hub's time of arrival
+
+
+def test_an_overheated_fan_is_heard_together_with_its_lockout() -> None:
+    client = fresh_client()
+    hot = {"on": False, "level": 0, "temperatureC": 95.0, "mode": "fault_lockout", "fault": "over_temperature"}
+    assert report(client, 1, FAN, boot=1, **hot).status_code == 202
+    assert device(client, FAN)["state"]["fault"] == "over_temperature"
+    assert report(client, 2, FAN, boot=1, temperatureC=900.0).status_code == 422      # nonsense is still refused
+
+
+def test_a_main_sensor_without_a_temperature_hands_over_to_the_backup() -> None:
+    client = fresh_client()
+    import app.main as main
+
+    report(client, 1, SENSOR, boot=1, temperatureC=None, level=1)
+    report(client, 1, BACKUP, boot=1, temperatureC=30.0, level=0)
+    reading = automation.read_room(main.store, clock.now())
+    assert (reading.temperature_c, reading.source) == (30.0, BACKUP)
+    assert reading.present is True                                       # the main sensor can still see people
+
+
+def test_no_temperature_anywhere_keeps_the_presence_that_is_known() -> None:
+    client = fresh_client()
+    import app.main as main
+
+    report(client, 1, FAN, boot=1, temperatureC=None)
+    report(client, 1, SENSOR, boot=1, temperatureC=None, level=1)
+    reading = automation.read_room(main.store, clock.now())
+    assert (reading.temperature_c, reading.present, reading.source) == (None, True, SENSOR)
 
 
 def test_repeated_restarts_raise_a_critical_alert() -> None:

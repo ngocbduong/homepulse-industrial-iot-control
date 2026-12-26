@@ -9,7 +9,8 @@ Two small state machines and one decision:
    "arriving" is the dwell: someone was sensed, but we wait to see whether they stay.
 2. Manual override, per device
    suspended : the user switched it off by hand. Automation leaves it alone until everyone has left.
-   engaged   : the user switched it on by hand. Automation may adjust it by temperature straight away.
+   engaged   : the user switched it on by hand. Automation may adjust it by temperature straight away. In an empty
+               home this lasts Timing.unattended_s, so a fan switched on remotely does not run for ever.
 3. desired_fan_level(): from "what we know now" to "the level the fan should have, or leave it".
 """
 from __future__ import annotations
@@ -34,12 +35,13 @@ class Timing:
     min_hold_s: float        # quiet time after ANY command to the fan, manual or automatic
     arrival_grace_s: float   # while arriving: this long without motion means "came in and left again"
     away_after_s: float      # while home: this long without motion means "everyone left"
+    unattended_s: float      # switched on by hand in an empty home: this long without anyone and automation takes over
     stale_after_s: float     # a reading older than this is not acted on (never scaled)
 
 
 REAL_TIMING = Timing(dwell_s=float(os.getenv("HOMEPULSE_DWELL_S", "300")),
                      min_hold_s=float(os.getenv("HOMEPULSE_HOLD_S", "300")),
-                     arrival_grace_s=120.0, away_after_s=600.0, stale_after_s=60.0)
+                     arrival_grace_s=120.0, away_after_s=600.0, unattended_s=1800.0, stale_after_s=60.0)
 # The durations in force right now. The demo divides them to compress time; the rules themselves do not change.
 timing = replace(REAL_TIMING)
 
@@ -135,6 +137,9 @@ def describe() -> list[dict]:
          "action": "Automation leaves it alone until everyone has left"},
         {"id": "AUTO-05", "trigger": f"No motion for {minutes(REAL_TIMING.away_after_s)}",
          "action": "Home is empty: fan off, manual choices cleared"},
+        {"id": "AUTO-06",
+         "trigger": f"You switch the fan on while nobody is home, and nobody comes for {minutes(REAL_TIMING.unattended_s)}",
+         "action": "Automation takes over: fan off"},
         {"id": "HOLD", "trigger": "Any command to the fan",
          "action": f"No automatic change for {minutes(REAL_TIMING.min_hold_s)}"},
     ]

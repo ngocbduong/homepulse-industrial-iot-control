@@ -110,12 +110,16 @@ class Store:
         payload = state.model_dump_json(by_alias=True)
         with self.connection() as conn:
             before = conn.execute("SELECT boot_id, last_seen, online FROM devices WHERE id=?", (device_id,)).fetchone()
-            try:
-                conn.execute("INSERT INTO telemetry (device_id, sequence, timestamp_ms, state_json, boot_id) "
-                             "VALUES (?, ?, ?, ?, ?)", (device_id, sequence, timestamp_ms, payload, boot_id))
-            except sqlite3.IntegrityError as error:
-                # The database's unique key is an implementation detail; callers hear it in the hub's vocabulary.
-                raise DuplicateTelemetry("duplicate telemetry sequence") from error
+            # A redelivered message is identical, down to its timestamp. The same numbers with another timestamp come
+            # from a device that lost its boot counter (erased flash, replaced board) and counts from 1 again: that
+            # report is new, and takes the place of the old one.
+            stored = conn.execute(
+                "INSERT INTO telemetry (device_id, sequence, timestamp_ms, state_json, boot_id) VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(device_id, boot_id, sequence) DO UPDATE SET timestamp_ms=excluded.timestamp_ms, "
+                "state_json=excluded.state_json WHERE timestamp_ms<>excluded.timestamp_ms",
+                (device_id, sequence, timestamp_ms, payload, boot_id)).rowcount
+            if stored != 1:
+                raise DuplicateTelemetry("duplicate telemetry sequence")
             conn.execute("UPDATE devices SET online=1, last_seen=?, state_json=?, boot_id=? WHERE id=?",
                          (last_seen, payload, boot_id, device_id))
         if before is not None and not before["online"]:
@@ -252,6 +256,12 @@ class Store:
     def last_command_time(self, device_id: str) -> datetime | None:
         with self.connection() as conn:
             row = conn.execute("SELECT MAX(created_at) AS latest FROM commands WHERE device_id=?", (device_id,)).fetchone()
+        return datetime.fromisoformat(row["latest"]) if row["latest"] else None
+
+    def last_user_command_time(self, device_id: str) -> datetime | None:
+        with self.connection() as conn:
+            row = conn.execute("SELECT MAX(created_at) AS latest FROM commands WHERE device_id=? AND actor='user'",
+                               (device_id,)).fetchone()
         return datetime.fromisoformat(row["latest"]) if row["latest"] else None
 
     def count_alerts_since(self, cutoff_iso: str) -> int:

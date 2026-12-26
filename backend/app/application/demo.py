@@ -18,8 +18,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..domain import clock, rules
+from ..domain.errors import DomainError
 from ..domain.models import CommandRecord, DeviceState, Event
-from . import automation
+from . import automation, services
 from .ports import SimulatorLink, Storage
 
 TIME_SCALE = 30.0
@@ -102,14 +103,6 @@ def inject_fault(kind: str, _send_to_simulator: SimulatorLink) -> None:
         threading.Thread(target=crash_repeatedly, daemon=True).start()
 
 
-_overriding_sensor = False
-
-
-def is_overriding(device_id: str) -> bool:
-    """True while a scenario owns the sensor: readings from the real one are then set aside."""
-    return _overriding_sensor and device_id == rules.SENSOR_ID
-
-
 class DemoRunner:
     def __init__(self, store: Storage, publish: Callable[[dict[str, Any]], None], speed: float = 1.0) -> None:
         self._store = store
@@ -148,13 +141,12 @@ class DemoRunner:
 
     # ---- the scenario loop ---------------------------------------------------------------------------------
     def _run(self, scenario: Scenario, username: str, stop: threading.Event) -> None:
-        global _overriding_sensor
         scale = TIME_SCALE * self._speed
         tick = TICK_S / self._speed
         temperature = START_TEMPERATURE_C
         user_off_sent = False
         try:
-            _overriding_sensor = True
+            automation.SIMULATED_SENSOR = rules.SENSOR_ID
             rules.set_time_scale(scale)
             self._reset_room(stop, tick)
             automation.HOLD_EPOCH = clock.now()      # commands from before the scenario do not start a hold
@@ -182,7 +174,7 @@ class DemoRunner:
             rules.set_time_scale(1.0)
             automation.HOLD_EPOCH = None
             automation.reset_home(self._store)       # the live system starts its own, real-time dwell from scratch
-            _overriding_sensor = False
+            automation.SIMULATED_SENSOR = None
             self._report(scenario, scenario.duration_s, temperature, False, None, running=False)
 
     def _reset_room(self, stop: threading.Event, tick: float) -> None:
@@ -197,10 +189,13 @@ class DemoRunner:
         automation.reset_home(self._store)
 
     def _user_switches_fan_off(self, username: str) -> None:
-        command = CommandRecord(device_id=rules.FAN_ID, command="off", actor="user", requested_by=f"{username} (demo)")
-        self._store.add_command(command)
-        self._store.add_event(Event(type="command_requested", device_id=command.device_id, message="off requested",
-                                    details={"commandId": command.id, "actor": "user", "requestedBy": command.requested_by}))
+        # Through the same checks as a real button press. "off" also releases a fault lockout, and a demo must never
+        # do that, whoever started it.
+        try:
+            services.request_command(self._store, rules.FAN_ID, "off", None, f"{username} (demo)", may_clear_fault=False)
+        except DomainError as error:
+            self._store.add_event(Event(type="demo_step_refused", severity="warning", device_id=rules.FAN_ID,
+                                        message=f"Demo could not switch the fan off: {error}"))
 
     def _report(self, scenario: Scenario, elapsed: float, temperature: float, present: bool,
                 fan_level: int | None, running: bool) -> None:
