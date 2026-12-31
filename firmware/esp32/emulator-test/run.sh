@@ -12,15 +12,15 @@ mkdir -p "$work/certs"
 # Certificates of its own: never those in main/certs, which may belong to a real device.
 (
   cd "$work/certs"
-  new_key() { openssl ecparam -name prime256v1 -genkey -noout -out "$1"; }
+  new_key() { openssl ecparam -name secp384r1 -genkey -noout -out "$1"; }
   issue() {  # <file name> <common name> [extension]
     new_key "$1.key"
     openssl req -new -key "$1.key" -subj "/CN=$2" |
-      openssl x509 -req -CA ca.crt -CAkey ca.key -CAcreateserial -days 1 -sha256 -out "$1.crt" \
+      openssl x509 -req -CA ca.crt -CAkey ca.key -CAcreateserial -days 1 -sha384 -out "$1.crt" \
         -extfile <(echo "${3:-}") 2>/dev/null
   }
   new_key ca.key
-  openssl req -x509 -new -key ca.key -sha256 -days 1 -subj "/CN=emulator test CA" -out ca.crt
+  openssl req -x509 -new -key ca.key -sha384 -days 1 -subj "/CN=emulator test CA" -out ca.crt
   issue server emulator-host "subjectAltName=IP:10.0.2.2,DNS:localhost"
   issue client light-desk-01
   issue hub hub
