@@ -52,10 +52,10 @@
         <section class="panel tab-activity">
           <div class="panel-head">
             <h2>Activity</h2>
-            <div class="chips" id="event-filter" role="tablist">
-              <button data-filter="all" class="chip active">All</button>
-              <button data-filter="alerts" class="chip">Alerts</button>
-              <button data-filter="security" class="chip">Security</button>
+            <div class="chips" id="event-filter" role="group" aria-label="Filter activity">
+              <button data-filter="all" class="chip active" aria-pressed="true">All</button>
+              <button data-filter="alerts" class="chip" aria-pressed="false">Alerts</button>
+              <button data-filter="security" class="chip" aria-pressed="false">Security</button>
             </div>
           </div>
           <ul id="events" class="events"></ul>
@@ -92,7 +92,7 @@
     </main>
 
     <nav class="tabs" aria-label="Sections">
-      <button data-tab="devices" class="active">Devices</button>
+      <button data-tab="devices" class="active" aria-current="true">Devices</button>
       <button data-tab="activity">Activity</button>
       <button data-tab="more">More</button>
     </nav>

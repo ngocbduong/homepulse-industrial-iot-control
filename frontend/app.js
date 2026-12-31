@@ -53,6 +53,7 @@ function statusOf(device) {
 }
 
 async function send(device, body) {
+  if (state.pending.has(device.id)) return;
   try {
     const command = await api(`/api/devices/${encodeURIComponent(device.id)}/commands`, { method: "POST", body });
     state.notes.delete(device.id);
@@ -73,23 +74,25 @@ function controls(device) {
   if (device.kind === "sensor") return null;
   const waiting = state.pending.get(device.id);
   const locked = device.state.mode === "fault_lockout";
-  const disabled = !device.online || !!waiting || !can("command.send");
+  const disabled = !device.online || !can("command.send");
+  const busy = waiting ? "true" : null;   // aria-disabled, not disabled: a disabled button would lose the keyboard focus
   const box = el("div", { class: "controls" });
 
   if (locked) {
     const allowed = can("fault.reset");
-    box.append(el("button", { class: "button danger", disabled: !device.online || !!waiting || !allowed,
+    box.append(el("button", { class: "button danger", disabled: !device.online || !allowed, "aria-disabled": busy,
       onclick: () => send(device, { command: "off" }), text: "Clear fault (send Off)" }));
     if (!allowed) box.append(el("small", { class: "muted", text: "Only an owner can clear a fault." }));
     return box;
   }
-  box.append(el("button", { class: `button ${device.state.on ? "" : "primary"}`, disabled,
+  box.append(el("button", { class: `button ${device.state.on ? "" : "primary"}`, disabled, "aria-disabled": busy,
     onclick: () => send(device, { command: device.state.on ? "off" : "on" }),
     text: device.state.on ? "Turn off" : "Turn on" }));
   if (device.kind === "fan") {
     const speeds = el("div", { class: "segmented", role: "group", "aria-label": "Fan speed" });
     for (const level of [1, 2, 3]) {
-      speeds.append(el("button", { disabled, class: device.state.on && device.state.level === level ? "active" : "",
+      const active = device.state.on && device.state.level === level;
+      speeds.append(el("button", { disabled, "aria-disabled": busy, class: active ? "active" : "", "aria-pressed": String(active),
         onclick: () => send(device, { command: "setLevel", level }), text: String(level) }));
     }
     box.append(speeds);
@@ -126,10 +129,37 @@ function card(device) {
     noteFor(device), controls(device));
 }
 
+// Reports arrive all the time. Only the parts of a card that changed are replaced: a new button under the
+// pointer would swallow the click, and the keyboard focus would be lost.
+const cards = new Map();   // device id -> its card on the page
+function refreshCard(device) {
+  const next = card(device), shown = cards.get(device.id);
+  if (!shown) { cards.set(device.id, next); return next; }
+  shown.className = next.className;
+  shown.querySelector(".device-head").replaceWith(next.querySelector(".device-head"));
+  for (const part of [".note", ".controls"]) {
+    const before = shown.querySelector(part), after = next.querySelector(part);
+    if (before && after && before.isEqualNode(after)) continue;
+    const focused = before ? [...before.querySelectorAll("button")].indexOf(document.activeElement) : -1;
+    before?.remove();
+    if (after && part === ".note") shown.querySelector(".device-head").after(after);
+    else if (after) shown.append(after);
+    if (focused >= 0) after?.querySelectorAll("button")[focused]?.focus();
+  }
+  return shown;
+}
+
+// Leaves the page alone when nothing changed, so a screen reader does not repeat it.
+function replaceIfChanged(box, nodes) {
+  if (box.children.length !== nodes.length || nodes.some((node, i) => !box.children[i].isEqualNode(node))) box.replaceChildren(...nodes);
+}
+
 function renderDevices() {
   const order = { sensor: 0, fan: 1, light: 2, smart_plug: 3 };
   const all = [...state.devices.values()].sort((a, b) => order[a.kind] - order[b.kind] || a.id.localeCompare(b.id));
-  $("#devices").replaceChildren(...all.map(card));
+  for (const id of cards.keys()) if (!state.devices.has(id)) cards.delete(id);
+  const nodes = all.map(refreshCard), box = $("#devices");
+  if (box.children.length !== nodes.length || nodes.some((node, i) => box.children[i] !== node)) box.replaceChildren(...nodes);
 
   const online = all.filter((d) => d.online);
   const power = online.reduce((sum, d) => sum + d.state.powerW, 0).toFixed(1);
@@ -141,7 +171,7 @@ function renderDevices() {
     if (d.state.mode === "fault_lockout" && d.online) problems.push([`${d.name} is locked out after ${FAULT_TEXT[d.state.fault] || "a fault"}.`, "fault"]);
     else if (!d.online) problems.push([`${d.name} is offline.`, "warn"]);
   }
-  $("#alerts").replaceChildren(...problems.map(([text, kind]) => el("p", { class: `banner ${kind}`, text })));
+  replaceIfChanged($("#alerts"), problems.map(([text, kind]) => el("p", { class: `banner ${kind}`, text })));
 }
 
 function renderHome() {
@@ -376,14 +406,20 @@ async function start() {
   for (const chip of document.querySelectorAll("#event-filter .chip")) {
     chip.onclick = () => {
       state.filter = chip.dataset.filter;
-      document.querySelectorAll("#event-filter .chip").forEach((c) => c.classList.toggle("active", c === chip));
+      document.querySelectorAll("#event-filter .chip").forEach((c) => {
+        c.classList.toggle("active", c === chip);
+        c.setAttribute("aria-pressed", String(c === chip));
+      });
       renderEvents();
     };
   }
   for (const tab of document.querySelectorAll("nav.tabs button")) {
     tab.onclick = () => {
       document.body.dataset.tab = tab.dataset.tab;
-      document.querySelectorAll("nav.tabs button").forEach((t) => t.classList.toggle("active", t === tab));
+      document.querySelectorAll("nav.tabs button").forEach((t) => {
+        t.classList.toggle("active", t === tab);
+        t.setAttribute("aria-current", String(t === tab));
+      });
       if (tab.dataset.tab === "more") document.querySelector("details.tab-more").open = true;
       window.scrollTo(0, 0);
     };

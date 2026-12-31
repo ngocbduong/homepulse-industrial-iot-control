@@ -92,6 +92,7 @@ body[data-view="home"] [data-for="home"], body[data-view="messages"] [data-for="
 #links li, #drill-results li { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: grid; gap: 4px; margin-bottom: 8px; }
 #links li { cursor: pointer; } #links li:hover { border-color: var(--muted); }
 .link-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-weight: 700; }
+button.link-head { width: 100%; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; }   /* its click also reaches the row */
 .badge { font-size: .75rem; font-weight: 700; padding: 2px 9px; border-radius: 99px; white-space: nowrap; background: var(--idle-bg); color: var(--muted); }
 .badge.protected, .badge.blocked { background: var(--ok-bg); color: var(--ok); }
 .badge.weak, .badge.refused_by_device { background: var(--warn-bg); color: var(--warn); }
