@@ -12,28 +12,31 @@ set -eu
 OUT=/certs
 if [ -f "$OUT/.complete" ]; then
   echo "certificates already exist; delete the 'certs' volume to issue new ones"
+  if openssl x509 -in "$OUT/ca/ca.crt" -noout -text | grep -q "NIST CURVE: P-256"; then
+    echo "WARNING: they use P-256, which NIST deprecated in December 2026. New ones use P-384."
+  fi
   exit 0
 fi
 
 mkdir -p "$OUT/ca"
 chmod 700 "$OUT/ca"
-openssl ecparam -name prime256v1 -genkey -noout -out "$OUT/ca/ca.key"
-openssl req -x509 -new -key "$OUT/ca/ca.key" -sha256 -days 3650 -subj "/CN=HomePulse Dev CA" -out "$OUT/ca/ca.crt"
+openssl ecparam -name secp384r1 -genkey -noout -out "$OUT/ca/ca.key"
+openssl req -x509 -new -key "$OUT/ca/ca.key" -sha384 -days 3650 -subj "/CN=HomePulse Dev CA" -out "$OUT/ca/ca.crt"
 
 # issue <folder> <common name> <file prefix> <owner uid> [extension line]
 issue() {
   dir="$OUT/$1"
   mkdir -p "$dir"
-  openssl ecparam -name prime256v1 -genkey -noout -out "$dir/$3.key"
+  openssl ecparam -name secp384r1 -genkey -noout -out "$dir/$3.key"
   openssl req -new -key "$dir/$3.key" -subj "/CN=$2" -out "$dir/request.csr"
   if [ -n "${5:-}" ]; then
     printf '%s\n' "$5" > "$dir/extensions.cnf"
     openssl x509 -req -in "$dir/request.csr" -CA "$OUT/ca/ca.crt" -CAkey "$OUT/ca/ca.key" -CAcreateserial \
-      -days 365 -sha256 -extfile "$dir/extensions.cnf" -out "$dir/$3.crt" 2>/dev/null
+      -days 365 -sha384 -extfile "$dir/extensions.cnf" -out "$dir/$3.crt" 2>/dev/null
     rm "$dir/extensions.cnf"
   else
     openssl x509 -req -in "$dir/request.csr" -CA "$OUT/ca/ca.crt" -CAkey "$OUT/ca/ca.key" -CAcreateserial \
-      -days 365 -sha256 -out "$dir/$3.crt" 2>/dev/null
+      -days 365 -sha384 -out "$dir/$3.crt" 2>/dev/null
   fi
   rm "$dir/request.csr"
   cp "$OUT/ca/ca.crt" "$dir/ca.crt"

@@ -152,6 +152,10 @@ To test the **compromised-device** threat model against broker ACLs:
 docker compose run --rm acl-check     # 6 ACL tests with control checks
 ```
 
+Certificates use ECDSA **P-384** with SHA-384. NIST deprecated P-256 in December 2026 and disallows it for new signatures after 2027. An existing `certs` volume keeps its P-256 certificates until you delete it (`docker compose down`, then `docker volume rm` with the name that `docker volume ls` shows). `homepulse-data` can stay.
+
+*Limitation:* P-384 is an interim step, not post-quantum: ESP-IDF's mbedTLS has no ML-DSA certificates. The TLS key exchange is negotiated separately and may still use X25519 or P-256, so recorded traffic is not protected against a later break of those.
+
 *Limitation:* Development certificates are stored in a Docker volume with 365-day validity and no CRL/revocation yet. A compromised device can still report falsified readings for its own sensor.
 
 ## Verification & Testing
