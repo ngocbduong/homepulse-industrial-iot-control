@@ -288,7 +288,7 @@ function paintLinks() {
 async function loadPosture() {
   posture = await api("/api/security/posture");
   $("#links").replaceChildren(...posture.links.map((link) => el("li", { onclick: () => highlight(link.id) },
-    el("div", { class: "link-head" }, el("span", { text: LINK_TITLE[link.id] }), el("span", { class: `badge ${link.status}`, text: STATUS_TEXT[link.status] })),
+    el("button", { class: "link-head", type: "button" }, el("span", { text: LINK_TITLE[link.id] }), el("span", { class: `badge ${link.status}`, text: STATUS_TEXT[link.status] })),
     el("span", { text: link.note }),
     el("small", { text: `${link.protocol} · ${link.encrypted ? "encrypted" : "not encrypted"}` }),
     el("small", { text: `Identity: ${link.identity}` }))));
